@@ -68,6 +68,8 @@ interface UIState {
   toast: { message: string; created?: Created; key: number } | null;
   search: boolean;
   cheatsheet: boolean;
+  /** list whose add-item box should take focus when its page opens */
+  focusListId: ID | null;
   setDrawer: (v: boolean) => void;
   toggleSidebar: () => void;
   openCapture: (mode?: Mode, contextGroupId?: ID | null) => void;
@@ -88,6 +90,7 @@ export const useUI = create<UIState>()((set) => ({
   toast: null,
   search: false,
   cheatsheet: false,
+  focusListId: null,
   setDrawer: (drawer) => set({ drawer }),
   toggleSidebar: () => set((s) => ({ sidebarHidden: !s.sidebarHidden })),
   openCapture: (mode, contextGroupId = null) =>

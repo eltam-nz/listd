@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, format } from 'date-fns';
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { CaptureBar } from '../components/CaptureBar';
@@ -39,6 +39,18 @@ export function HomeView() {
       </header>
 
       <CaptureBar variant="inline" />
+
+      {pinned.length > 0 && (
+        <div className="home__pinned only-wide">
+          <Section title="Pinned lists" action={<a href="#/lists" className="link">All lists</a>}>
+            <div className="list-grid">
+              {pinned.map((l) => (
+                <ListCard key={l.id} list={l} />
+              ))}
+            </div>
+          </Section>
+        </div>
+      )}
 
       <div className="home__grid">
         <div className="home__col">
@@ -93,6 +105,7 @@ export function HomeView() {
 
         <div className="home__col">
           {pinned.length > 0 && (
+            <div className="only-narrow">
             <Section title="Pinned lists" action={<a href="#/lists" className="link">All lists</a>}>
               <div className="list-grid">
                 {pinned.map((l) => (
@@ -100,6 +113,7 @@ export function HomeView() {
                 ))}
               </div>
             </Section>
+            </div>
           )}
           <Section title="Recently added">
             <div className="card">
@@ -485,6 +499,15 @@ export function ListView({ id }: { id: ID }) {
   const list = useData((s) => s.lists.find((l) => l.id === id));
   const { addListItems, toggleListItem, updateListItem, deleteListItem, clearDoneListItems } = useData();
   const [v, setV] = useState('');
+  const addRef = useRef<HTMLInputElement>(null);
+  const focusListId = useUI((s) => s.focusListId);
+  useEffect(() => {
+    // opened from quick-add with no items: go straight to adding items
+    if (focusListId === id && addRef.current) {
+      addRef.current.focus();
+      useUI.setState({ focusListId: null });
+    }
+  }, [focusListId, id]);
   if (!list) return <Empty>This list no longer exists.</Empty>;
   const open = list.items.filter((i) => !i.done);
   const done = list.items.filter((i) => i.done);
@@ -511,6 +534,7 @@ export function ListView({ id }: { id: ID }) {
         <div className="row add-item">
           <Plus size={15} className="muted" />
           <input
+            ref={addRef}
             placeholder="Add item — commas add several"
             value={v}
             onChange={(e) => setV(e.target.value)}

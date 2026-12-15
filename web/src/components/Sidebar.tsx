@@ -20,10 +20,10 @@ import type { Group } from '../types';
 
 const TILES: { route: Route; label: string; icon: typeof Inbox; tone: string; count: keyof ReturnType<typeof useCounts> }[] = [
   { route: { name: 'inbox' }, label: 'Inbox', icon: Inbox, tone: 'blue', count: 'inbox' },
+  { route: { name: 'lists' }, label: 'Lists', icon: ListChecks, tone: 'red', count: 'lists' },
   { route: { name: 'today' }, label: 'Today', icon: Star, tone: 'green', count: 'today' },
   { route: { name: 'upcoming' }, label: 'Upcoming', icon: CalendarClock, tone: 'purple', count: 'upcoming' },
   { route: { name: 'events' }, label: 'Events', icon: CalendarDays, tone: 'teal', count: 'events' },
-  { route: { name: 'lists' }, label: 'Lists', icon: ListChecks, tone: 'red', count: 'lists' },
   { route: { name: 'completed' }, label: 'Completed', icon: CheckCircle2, tone: 'orange', count: 'completed' },
 ];
 

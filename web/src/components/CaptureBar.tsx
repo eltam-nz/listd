@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, CheckSquare, Clock, CornerDownLeft, Flag, Folder, HelpCircle, ListChecks, Timer, X } from 'lucide-react';
-import { parseQuick, type ParsedToken, type ParseResult } from '../lib/parser';
-import { groupRefs, useData } from '../store';
+import { formatDistanceToNowStrict } from 'date-fns';
+import { listColon, parseQuick, type ParsedToken, type ParseResult } from '../lib/parser';
+import { groupPath, groupRefs, groupTree, useData } from '../store';
 import { go, useUI } from '../ui';
 import { relDay, fmtTimeShort } from '../lib/dates';
-import type { Mode } from '../types';
+import type { List, Mode } from '../types';
 
 export const MODES: { mode: Mode; label: string; icon: typeof CheckSquare; placeholder: string }[] = [
   { mode: 'task', label: 'Task', icon: CheckSquare, placeholder: 'gr Lamp complete wiring fri' },
@@ -35,6 +36,8 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
   const [useContext, setUseContext] = useState(true);
   const [shake, setShake] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [hi, setHi] = useState(-1); // highlighted row in the list dropdown
   const inputRef = useRef<HTMLInputElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
 
@@ -87,6 +90,41 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
     return { from: caret - m[1].length, items };
   }, [text, caret, refs]);
 
+  // list dropdown: while typing a list name (before the colon), most recently edited first,
+  // narrowed to the targeted group (typed with gr, or the page you're on)
+  const listSuggest = useMemo(() => {
+    if (mode !== 'list' || suggest) return null;
+    const colon = listColon(text);
+    if (colon >= 0 && caret > colon) return null;
+    let pool = lists;
+    if (parsed.group) {
+      if (!parsed.group.id) return null; // a brand-new group has no lists yet
+      const tree = groupTree(groups, parsed.group.id);
+      pool = lists.filter((l) => l.groupId && tree.has(l.groupId));
+    }
+    const q = parsed.title.toLowerCase();
+    const items = pool
+      .filter((l) => !q || l.title.toLowerCase().includes(q))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, 6);
+    if (items.length === 1 && items[0].title.toLowerCase() === q) return null;
+    return { items, q, groupLabel: parsed.group?.path.join(' › ') };
+  }, [mode, suggest, text, caret, lists, groups, parsed]);
+  const showLists = focused && !!listSuggest?.items.length;
+
+  const applyList = (l: List) => {
+    const colon = listColon(text);
+    const rest = colon >= 0 ? text.slice(colon + 1).trimStart() : '';
+    const next = `${l.title}: ${rest}`;
+    setText(next);
+    setHi(-1);
+    setCaret(next.length);
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(next.length, next.length);
+    });
+  };
+
   const applySuggestion = (label: string) => {
     if (!suggest) return;
     const after = text.slice(caret).replace(/^\S*/, '');
@@ -108,6 +146,21 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
   };
 
   const submit = () => {
+    // a list with no items opens that list (existing or new) for editing
+    if (parsed.mode === 'list' && parsed.title && !parsed.items.length) {
+      let id = parsed.existingListId;
+      if (!id) {
+        const created = capture(parsed);
+        if (!created) return;
+        id = created.id;
+        showToast(created.message, created);
+      }
+      reset();
+      onSubmitted?.();
+      useUI.setState({ focusListId: id });
+      go({ name: 'list', id });
+      return;
+    }
     const created = capture(parsed);
     if (!created) {
       setShake(true);
@@ -125,12 +178,19 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
+    const listItems = showLists ? listSuggest!.items : [];
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && listItems.length) {
       e.preventDefault();
-      submit();
+      const n = listItems.length;
+      setHi((h) => (e.key === 'ArrowDown' ? Math.min(h + 1, n - 1) : Math.max(h - 1, -1)));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (hi >= 0 && listItems[hi]) applyList(listItems[hi]);
+      else submit();
     } else if (e.key === 'Tab') {
       e.preventDefault();
       if (suggest?.items.length && !e.shiftKey) applySuggestion(suggest.items[0].label);
+      else if (listItems.length && listSuggest!.q && !e.shiftKey) applyList(listItems[Math.max(hi, 0)]);
       else cycleMode(e.shiftKey ? -1 : 1);
     } else if (e.altKey && ['1', '2', '3'].includes(e.key)) {
       e.preventDefault();
@@ -190,11 +250,14 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
             aria-label={`Add ${mode}`}
             onChange={(e) => {
               setText(e.target.value);
+              setHi(-1);
               setCaret(e.target.selectionStart ?? e.target.value.length);
               if (!e.target.value) setIgnored(new Set());
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={onKeyDown}
+            onFocus={() => setFocused(true)}
+            onBlur={() => (setFocused(false), setHi(-1))}
             onScroll={syncScroll}
             onKeyUp={syncScroll}
           />
@@ -203,6 +266,44 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
           <CornerDownLeft size={18} />
         </button>
       </div>
+
+      {showLists && (
+        <div className="dropdown-anchor">
+          <div className="capture__dropdown" role="listbox" aria-label="Existing lists">
+            <div className="dropdown__head">
+              {listSuggest!.groupLabel ? `Lists in ${listSuggest!.groupLabel}` : 'Recently edited lists'}
+              <span className="spacer" />
+              <span className="muted">↑↓ Enter{listSuggest!.q ? ' · Tab' : ''}</span>
+            </div>
+            {listSuggest!.items.map((l, i) => {
+              const leaf = groupPath(groups, l.groupId).at(-1);
+              const open = l.items.filter((x) => !x.done).length;
+              return (
+                <button
+                  key={l.id}
+                  role="option"
+                  aria-selected={i === hi}
+                  className={`dropdown__item ${i === hi ? 'active' : ''}`}
+                  onMouseDown={(e) => (e.preventDefault(), applyList(l))}
+                  onMouseEnter={() => setHi(i)}
+                >
+                  <ListChecks size={15} className="dropdown__icon" />
+                  <span className="dropdown__title">{l.title}</span>
+                  {leaf && (
+                    <span className="group-tag" style={{ '--c': leaf.color } as React.CSSProperties}>
+                      <span className="dot" />
+                      {leaf.name}
+                    </span>
+                  )}
+                  <span className="dropdown__meta">
+                    {open} open · {formatDistanceToNowStrict(new Date(l.updatedAt))} ago
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {suggest && suggest.items.length > 0 && (
         <div className="capture__suggest">
@@ -262,14 +363,17 @@ function Preview({
   onDismiss: (t: ParsedToken) => void;
   onDropContext: () => void;
 }) {
-  const lists = useData((s) => s.lists);
   if (!parsed.title && !parsed.tokens.length) return <div className="capture__preview capture__preview--empty">Type, then press Enter. Tab switches between Task, List and Event.</div>;
 
   const what =
     parsed.mode === 'list'
       ? parsed.existingListId
-        ? `Add ${parsed.items.length || 'no'} item${parsed.items.length === 1 ? '' : 's'} to list`
-        : `New list${parsed.items.length ? ` with ${parsed.items.length} item${parsed.items.length === 1 ? '' : 's'}` : ''}`
+        ? parsed.items.length
+          ? `Add ${parsed.items.length} item${parsed.items.length === 1 ? '' : 's'} to list`
+          : 'Open list'
+        : parsed.items.length
+          ? `New list with ${parsed.items.length} item${parsed.items.length === 1 ? '' : 's'}`
+          : 'New list, opens for editing'
       : parsed.mode === 'event'
         ? 'New event'
         : 'New task';
@@ -327,8 +431,8 @@ function Preview({
             {parsed.items.length > 4 ? ` +${parsed.items.length - 4}` : ''}
           </span>
         )}
-        {parsed.mode === 'list' && !parsed.items.length && !parsed.existingListId && lists.length > 0 && (
-          <span className="preview__hint">add “: item, item” to fill it</span>
+        {parsed.mode === 'list' && !parsed.items.length && (
+          <span className="preview__hint">or add “: item, item”</span>
         )}
       </span>
     </div>

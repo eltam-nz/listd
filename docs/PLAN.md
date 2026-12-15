@@ -9,8 +9,8 @@ delivered as Docker containers.
 | Phase | Scope | Status |
 |-------|-------|--------|
 | **0. UI prototype** | Clickable front end with local demo data, shorthand parser and tests, Docker image | **This branch** |
-| 1. Lock the workflow | Review the prototype, settle the shorthand and the views, adjust the data model | Waiting on feedback |
-| 2. Backend MVP | API and database, single user, the front end switched from localStorage to the API | Not started |
+| 1. Lock the workflow | Review the prototype, settle the shorthand and the views, adjust the data model | Done (see Decisions) |
+| 2. Backend MVP | API and database, single user, the front end switched from localStorage to the API | Planned: [BACKEND.md](BACKEND.md) |
 | 3. Daily-driver polish | PWA install and offline queue, recurring items, reminders, drag to reorder, light theme | Not started |
 | 4. Extras | Multi-user and sharing, calendar import and export (ICS/CalDAV), email or share-sheet to Inbox | Not started |
 
@@ -65,57 +65,11 @@ browser ── nginx (static SPA, port 8080)
              └── React + Vite + TypeScript, Zustand store saved to localStorage
 ```
 
-### Proposed (phase 2)
+### Phase 2
 
-```
-                    ┌──────────────── docker compose ────────────────┐
-browser / PWA ──►   │  web  (nginx: SPA + /api reverse proxy)        │
-                    │   └─► api  (Node + TypeScript, Fastify or Hono)│
-                    │         └─► db (SQLite file on a volume —      │
-                    │                 Postgres optional)             │
-                    └────────────────────────────────────────────────┘
-```
-
-Why this stack:
-
-- **TypeScript end to end.** The shorthand parser, types and validation (zod) are
-  shared between front end and API, so there is one source of truth for the grammar.
-- **SQLite by default.** For a personal self-hosted app, one file on one volume makes
-  backup a file copy and needs no database container. Using **Drizzle ORM** keeps a
-  switch to Postgres to a configuration change if multi-user or heavier use needs it.
-- **Fastify or Hono** are small, fast, and have good TypeScript support.
-- **Auth:** single user to begin with (password set from an environment variable or at
-  first run, session cookie). Multi-user is a phase 4 item; the schema carries
-  `owner_id` from the start so adding it later needs no migration.
-- **Sync:** REST with optimistic updates in the client store, which already behaves
-  this way. Later, an offline mutation queue in the PWA, replayed in order on reconnect,
-  with last-write-wins per field using `updated_at`.
-
-### Draft schema
-
-```sql
-groups      (id, owner_id, parent_id NULL, name, icon NULL, color, sort, created_at, updated_at)
-tasks       (id, owner_id, group_id NULL, title, due_date NULL, due_time NULL, priority,
-             done_at NULL, notes NULL, sort, created_at, updated_at)
-lists       (id, owner_id, group_id NULL, title, pinned, sort, created_at, updated_at)
-list_items  (id, list_id, text, done, sort, created_at, updated_at)
-events      (id, owner_id, group_id NULL, title, date, start_time NULL, end_time NULL,
-             location NULL, notes NULL, created_at, updated_at)
--- later: recurrence_rule on tasks/events, labels + item_labels, reminders
-```
-
-Dates are stored as local calendar dates, with times as `HH:mm`, interpreted in the
-user's time zone (stored once in settings). This matches how people think about
-"due Friday" and avoids off-by-one-day errors across time zones.
-
-### Draft API
-
-```
-GET    /api/bootstrap               everything for the first paint (groups, open tasks, lists, events ±window)
-POST   /api/capture  {mode, text, contextGroupId?}  → server-side parse + create (same parser)
-CRUD   /api/groups | /api/tasks | /api/lists | /api/lists/:id/items | /api/events
-GET    /api/search?q=
-```
+Covered in full in [BACKEND.md](BACKEND.md): a Node + TypeScript API (Fastify), SQLite
+through Drizzle, a shared package holding the parser and types, and a workspace-scoped
+schema so accounts can be added later.
 
 ## Running
 
@@ -126,16 +80,17 @@ docker compose up --build      # → http://localhost:8080
 Development without Docker: `cd web && npm install && npm run dev` (port 5173).
 Run the tests with `npm test`; they are also run during the Docker build.
 
-## Questions for feedback (to settle the workflow)
+## Decisions (from prototype review)
 
-1. **Weekdays.** Should `tue` typed on a Tuesday mean today or next week? The prototype uses next week.
-2. **Date format.** The prototype reads `3/1` as day first (3 January). Is that right?
-3. **Tasks vs list items.** Should list items ever get dates, or become tasks?
-   The prototype keeps them separate.
-4. **Subgroup depth.** Are two levels (Group › Subgroup) enough?
-5. **Sidebar tiles.** Inbox, Today, Upcoming, Events, Lists, Completed. Swap any of them
-   (for example Pinned or Labels, as in the screenshot)?
-6. **Home layout.** Is the Overdue / Today / Next few days / Pinned lists / Recently
-   added mix right, or should Home be only the quick-add bar plus Today?
-7. **Recurrence** (`every mon`) and **labels**: needed for the first backend version or later?
-8. **Hosting.** Single user on your own server, or several accounts from the start?
+| # | Question | Decision |
+|---|----------|----------|
+| 1 | `tue` typed on a Tuesday | Next week (as implemented) |
+| 2 | Numeric dates | Day first, `dd/mm` (as implemented) |
+| 3 | Dates on list items | No, not for now |
+| 4 | Group depth | Group › Subgroup is enough for now (the model still allows more) |
+| 5 | Sidebar tiles | Inbox, **Lists**, Today, Upcoming, Events, Completed |
+| 6 | Home layout | Keep. On desktop, pinned lists sit above the timed items |
+| 7 | Recurrence | Not in the first backend version |
+| 8 | Accounts | Single user first; the codebase is designed so accounts can be added later |
+
+Backend design: [BACKEND.md](BACKEND.md).

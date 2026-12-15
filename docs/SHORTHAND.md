@@ -20,7 +20,7 @@ or jump with `Alt+1/2/3`.
 | Mode  | What it makes | Notes |
 |-------|---------------|-------|
 | Task  | One-line checkbox item | Date/time optional. A time with no date means today. |
-| List  | A named list of simple lines | `Name: item, item, item`. If the list exists, items are appended. Dates aren't parsed in list names. |
+| List  | A named list of simple lines | `Name: item, item, item`. If the list exists, items are appended. With no items, Enter opens the list (creating it if new) with the add-item box focused. Dates aren't parsed in list names. |
 | Event | Something on a date, optionally with a time range | No date means today. No time means all-day. |
 
 ## Groups
@@ -37,6 +37,11 @@ or jump with `Alt+1/2/3`.
 
 While the caret is after `gr`, matching groups are suggested; `Tab` accepts the first one.
 When you add from inside a group's page, that group is used unless you type a `gr`.
+
+In List mode, a dropdown of existing lists appears while you type the list name. It is
+sorted by most recently edited and narrowed to the targeted group, whether typed with
+`gr` or taken from the page you're on. Use `↑`/`↓` and `Enter` to pick one, or `Tab` for
+the first match once you've typed something. Picking a list fills in `Name: `, ready for items.
 
 ## Dates
 
@@ -67,7 +72,7 @@ Durations (events only): `1h` · `45m` · `1h30m` · `90min` · `for 2 hours`.
 ## Not yet (open for discussion)
 
 - Labels or tags (`#tag` is free for this)
-- Recurrence: `every mon`, `daily`, `every 2 weeks`
+- Recurrence: `every mon`, `daily`, `every 2 weeks` (decided: not in the first backend version)
 - Event location (`@ Cafe`), reminders (`remind 30m`)
 - Moving an existing item with shorthand (e.g. retyping `gr` on a selected task)
 - Typed mode prefixes (`t `, `l `, `e `) as an alternative to Tab

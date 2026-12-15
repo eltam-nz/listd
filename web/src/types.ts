@@ -39,6 +39,7 @@ export interface List {
   items: ListItem[];
   pinned: boolean;
   createdAt: string;
+  updatedAt: string; // bumped by any change to the list or its items
 }
 
 /** Something that happens at a date (and optionally a time range). */

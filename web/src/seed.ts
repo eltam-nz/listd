@@ -3,6 +3,7 @@ import type { CalEvent, Group, List, Task } from './types';
 
 const d = (n: number) => format(addDays(new Date(), n), 'yyyy-MM-dd');
 const now = new Date().toISOString();
+const ago = (hours: number) => new Date(Date.now() - hours * 3600e3).toISOString();
 let n = 0;
 const id = (p: string) => `${p}_seed${++n}`;
 
@@ -44,10 +45,10 @@ export function seed() {
 
   const li = (...texts: string[]) => texts.map((text) => ({ id: id('li'), text, done: text.startsWith('~') })).map((x) => ({ ...x, text: x.text.replace(/^~/, '') }));
   const lists: List[] = [
-    { id: id('l'), title: 'Groceries', groupId: 'g_home', pinned: true, createdAt: now, items: li('Milk', 'Eggs', '~Bread', 'Coffee beans', 'Lemons') },
-    { id: id('l'), title: 'Lamp parts', groupId: 'g_lamp', pinned: true, createdAt: now, items: li('~E27 holder', '3-core braided cable', 'Inline switch', 'Plug', 'Cord grip') },
-    { id: id('l'), title: 'Books to read', groupId: null, pinned: false, createdAt: now, items: li('The Overstory', 'Piranesi', '~Project Hail Mary') },
-    { id: id('l'), title: 'Summer camping', groupId: null, pinned: false, createdAt: now, items: li('Tent', 'Sleeping mats', 'Gas canisters', 'Sunscreen') },
+    { id: id('l'), title: 'Groceries', updatedAt: ago(2), groupId: 'g_home', pinned: true, createdAt: now, items: li('Milk', 'Eggs', '~Bread', 'Coffee beans', 'Lemons') },
+    { id: id('l'), title: 'Lamp parts', updatedAt: ago(26), groupId: 'g_lamp', pinned: true, createdAt: now, items: li('~E27 holder', '3-core braided cable', 'Inline switch', 'Plug', 'Cord grip') },
+    { id: id('l'), title: 'Books to read', updatedAt: ago(200), groupId: null, pinned: false, createdAt: now, items: li('The Overstory', 'Piranesi', '~Project Hail Mary') },
+    { id: id('l'), title: 'Summer camping', updatedAt: ago(50), groupId: null, pinned: false, createdAt: now, items: li('Tent', 'Sleeping mats', 'Gas canisters', 'Sunscreen') },
   ];
 
   const e = (title: string, groupId: string | null, date: string, start?: string, end?: string): CalEvent => ({

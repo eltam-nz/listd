@@ -108,35 +108,36 @@ export const useData = create<DataState>()(
 
       addList: (l) => {
         const id = uid('l');
-        set((s) => ({ lists: [...s.lists, { id, groupId: null, items: [], pinned: false, createdAt: nowIso(), ...l }] }));
+        const at = nowIso();
+        set((s) => ({ lists: [...s.lists, { id, groupId: null, items: [], pinned: false, createdAt: at, updatedAt: at, ...l }] }));
         return id;
       },
-      updateList: (id, patch) => set((s) => ({ lists: s.lists.map((l) => (l.id === id ? { ...l, ...patch } : l)) })),
+      updateList: (id, patch) => set((s) => ({ lists: s.lists.map((l) => (l.id === id ? { ...l, ...patch, updatedAt: nowIso() } : l)) })),
       deleteList: (id) => set((s) => ({ lists: s.lists.filter((l) => l.id !== id) })),
       addListItems: (listId, texts) => {
         const items = texts.map((text) => ({ id: uid('li'), text, done: false }));
-        set((s) => ({ lists: s.lists.map((l) => (l.id === listId ? { ...l, items: [...l.items, ...items] } : l)) }));
+        set((s) => ({ lists: s.lists.map((l) => (l.id === listId ? { ...l, updatedAt: nowIso(), items: [...l.items, ...items] } : l)) }));
         return items.map((i) => i.id);
       },
       toggleListItem: (listId, itemId) =>
         set((s) => ({
           lists: s.lists.map((l) =>
-            l.id === listId ? { ...l, items: l.items.map((i) => (i.id === itemId ? { ...i, done: !i.done } : i)) } : l,
+            l.id === listId ? { ...l, updatedAt: nowIso(), items: l.items.map((i) => (i.id === itemId ? { ...i, done: !i.done } : i)) } : l,
           ),
         })),
       updateListItem: (listId, itemId, text) =>
         set((s) => ({
           lists: s.lists.map((l) =>
-            l.id === listId ? { ...l, items: l.items.map((i) => (i.id === itemId ? { ...i, text } : i)) } : l,
+            l.id === listId ? { ...l, updatedAt: nowIso(), items: l.items.map((i) => (i.id === itemId ? { ...i, text } : i)) } : l,
           ),
         })),
       deleteListItem: (listId, itemId) =>
         set((s) => ({
-          lists: s.lists.map((l) => (l.id === listId ? { ...l, items: l.items.filter((i) => i.id !== itemId) } : l)),
+          lists: s.lists.map((l) => (l.id === listId ? { ...l, updatedAt: nowIso(), items: l.items.filter((i) => i.id !== itemId) } : l)),
         })),
       clearDoneListItems: (listId) =>
         set((s) => ({
-          lists: s.lists.map((l) => (l.id === listId ? { ...l, items: l.items.filter((i) => !i.done) } : l)),
+          lists: s.lists.map((l) => (l.id === listId ? { ...l, updatedAt: nowIso(), items: l.items.filter((i) => !i.done) } : l)),
         })),
 
       addEvent: (e) => {
@@ -180,7 +181,16 @@ export const useData = create<DataState>()(
       resetDemo: () => set(seed()),
       clearAll: () => set({ groups: [], tasks: [], lists: [], events: [] }),
     }),
-    { name: 'listd-proto-v1' },
+    {
+      name: 'listd-proto-v1',
+      version: 2,
+      // v1 lists had no updatedAt
+      migrate: (state, version) => {
+        const st = state as { lists?: List[] };
+        if (version < 2 && st.lists) st.lists = st.lists.map((l) => ({ ...l, updatedAt: l.updatedAt ?? l.createdAt }));
+        return st as DataState;
+      },
+    },
   ),
 );
 

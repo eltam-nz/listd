@@ -353,7 +353,7 @@ function matchGroup(
 /* ------------------------------------------------------------------ main */
 
 /** Index of a list-mode colon ("Groceries: milk, eggs"), ignoring times like 9:30. */
-function listColon(input: string) {
+export function listColon(input: string) {
   for (let k = 0; k < input.length; k++) {
     if (input[k] !== ':') continue;
     if (/\d/.test(input[k - 1] ?? '') && /\d/.test(input[k + 1] ?? '')) continue;
