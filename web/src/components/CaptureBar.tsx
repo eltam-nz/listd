@@ -3,6 +3,7 @@ import { CalendarDays, CheckSquare, Clock, CornerDownLeft, Flag, Folder, HelpCir
 import { formatDistanceToNowStrict } from 'date-fns';
 import { listColon, parseQuick, type ParsedToken, type ParseResult } from '@listd/shared/parser';
 import { groupPath, groupRefs, groupTree, useData } from '../store';
+import { toastCreated } from '../feedback';
 import { go, useUI } from '../ui';
 import { relDay, fmtTimeShort } from '../lib/dates';
 import type { List, Mode } from '@listd/shared/types';
@@ -25,7 +26,6 @@ interface Props {
 export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmitted }: Props) {
   const mode = useUI((s) => s.capture.mode);
   const setMode = useUI((s) => s.setMode);
-  const showToast = useUI((s) => s.showToast);
   const setCheatsheet = useUI((s) => s.setCheatsheet);
   const groups = useData((s) => s.groups);
   const lists = useData((s) => s.lists);
@@ -42,16 +42,21 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
   const mirrorRef = useRef<HTMLDivElement>(null);
 
   const refs = useMemo(() => groupRefs(groups), [groups]);
+  // most recently edited first: a name shared by two lists means the latest one (the server agrees)
+  const listRefs = useMemo(
+    () => [...lists].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((l) => ({ id: l.id, title: l.title })),
+    [lists],
+  );
   const parsed = useMemo(
     () =>
       parseQuick(text, mode, {
         now: new Date(),
         groups: refs,
-        lists: lists.map((l) => ({ id: l.id, title: l.title })),
+        lists: listRefs,
         contextGroupId: useContext ? contextGroupId : null,
         ignored,
       }),
-    [text, mode, refs, lists, contextGroupId, useContext, ignored],
+    [text, mode, refs, listRefs, contextGroupId, useContext, ignored],
   );
 
   // global shortcut: "/" or "n" focuses the inline capture bar
@@ -146,14 +151,15 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
   };
 
   const submit = () => {
+    const input = { text, ignored: [...ignored], contextGroupId: useContext ? contextGroupId : null };
     // a list with no items opens that list (existing or new) for editing
     if (parsed.mode === 'list' && parsed.title && !parsed.items.length) {
       let id = parsed.existingListId;
       if (!id) {
-        const created = capture(parsed);
+        const created = capture(parsed, input);
         if (!created) return;
         id = created.id;
-        showToast(created.message, created);
+        toastCreated(created);
       }
       reset();
       onSubmitted?.();
@@ -161,13 +167,13 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
       go({ name: 'list', id });
       return;
     }
-    const created = capture(parsed);
+    const created = capture(parsed, input);
     if (!created) {
       setShake(true);
       setTimeout(() => setShake(false), 400);
       return;
     }
-    showToast(created.message, created);
+    toastCreated(created);
     reset();
     onSubmitted?.();
   };

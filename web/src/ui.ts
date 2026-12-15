@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
-import type { Created } from './store';
 import type { ID, Mode } from '@listd/shared/types';
 
 /* ------------------------------------------------------------------ routing (hash based, so the back button works on mobile) */
@@ -60,14 +59,27 @@ export function go(r: Route) {
 
 export type DetailRef = { kind: 'task' | 'event'; id: ID } | null;
 
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
+export interface ToastState {
+  message: string;
+  actions: ToastAction[];
+  tone: 'info' | 'error';
+  key: number;
+}
+
 interface UIState {
   drawer: boolean; // mobile sidebar drawer
   sidebarHidden: boolean; // desktop sidebar collapsed
   capture: { open: boolean; mode: Mode; contextGroupId: ID | null; listId?: ID };
   detail: DetailRef;
-  toast: { message: string; created?: Created; key: number } | null;
+  toast: ToastState | null;
   search: boolean;
   cheatsheet: boolean;
+  settings: boolean;
   /** list whose add-item box should take focus when its page opens */
   focusListId: ID | null;
   setDrawer: (v: boolean) => void;
@@ -76,10 +88,11 @@ interface UIState {
   closeCapture: () => void;
   setMode: (m: Mode) => void;
   openDetail: (d: DetailRef) => void;
-  showToast: (message: string, created?: Created) => void;
+  showToast: (message: string, actions?: ToastAction[], tone?: ToastState['tone']) => void;
   hideToast: () => void;
   setSearch: (v: boolean) => void;
   setCheatsheet: (v: boolean) => void;
+  setSettings: (v: boolean) => void;
 }
 
 export const useUI = create<UIState>()((set) => ({
@@ -90,6 +103,7 @@ export const useUI = create<UIState>()((set) => ({
   toast: null,
   search: false,
   cheatsheet: false,
+  settings: false,
   focusListId: null,
   setDrawer: (drawer) => set({ drawer }),
   toggleSidebar: () => set((s) => ({ sidebarHidden: !s.sidebarHidden })),
@@ -98,8 +112,9 @@ export const useUI = create<UIState>()((set) => ({
   closeCapture: () => set((s) => ({ capture: { ...s.capture, open: false } })),
   setMode: (mode) => set((s) => ({ capture: { ...s.capture, mode } })),
   openDetail: (detail) => set({ detail }),
-  showToast: (message, created) => set({ toast: { message, created, key: Date.now() } }),
+  showToast: (message, actions = [], tone = 'info') => set({ toast: { message, actions, tone, key: Date.now() } }),
   hideToast: () => set({ toast: null }),
   setSearch: (search) => set({ search }),
   setCheatsheet: (cheatsheet) => set({ cheatsheet }),
+  setSettings: (settings) => set({ settings }),
 }));

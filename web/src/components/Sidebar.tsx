@@ -14,8 +14,10 @@ import {
   Search,
   Star,
 } from 'lucide-react';
-import { useData } from '../store';
+import { bySortKey, useData } from '../store';
 import { useCounts, useGroupCount } from '../selectors';
+import { useLegacy } from '../legacy';
+import { signOut, useSession } from '../session';
 import { go, href, useRoute, useUI, type Route } from '../ui';
 import type { Group } from '@listd/shared/types';
 
@@ -37,7 +39,7 @@ export function Sidebar() {
   const [menu, setMenu] = useState(false);
   const [adding, setAdding] = useState(false);
 
-  const top = groups.filter((g) => !g.parentId).sort((a, b) => a.order - b.order);
+  const top = groups.filter((g) => !g.parentId).sort(bySortKey);
   const pinned = lists.filter((l) => l.pinned);
 
   return (
@@ -124,7 +126,7 @@ export function Sidebar() {
 function GroupNode({ group, all, depth }: { group: Group; all: Group[]; depth: number }) {
   const route = useRoute();
   const counts = useGroupCount();
-  const children = all.filter((g) => g.parentId === group.id).sort((a, b) => a.order - b.order);
+  const children = all.filter((g) => g.parentId === group.id).sort(bySortKey);
   const [open, setOpen] = useState(true);
   const active = route.name === 'group' && route.id === group.id;
   return (
@@ -206,8 +208,10 @@ function serverText(health: Health | null | undefined) {
 }
 
 function MainMenu({ close }: { close: () => void }) {
-  const { resetDemo, clearAll } = useData();
   const setCheatsheet = useUI((s) => s.setCheatsheet);
+  const setSettings = useUI((s) => s.setSettings);
+  const me = useSession((s) => s.me);
+  const legacy = useLegacy((s) => s.data);
   const [health, setHealth] = useState<Health | null | undefined>(undefined);
   useEffect(() => {
     const ac = new AbortController();
@@ -218,20 +222,17 @@ function MainMenu({ close }: { close: () => void }) {
     <>
       <div className="menu-backdrop" onClick={close} />
       <div className="menu">
+        <button onClick={() => (setSettings(true), close())}>Settings</button>
         <button onClick={() => (setCheatsheet(true), close())}>Shorthand guide</button>
-        <button onClick={() => (resetDemo(), close())}>Reset demo data</button>
-        <button
-          className="danger"
-          onClick={() => {
-            if (confirm('Delete everything stored in this browser?')) clearAll();
-            close();
-          }}
-        >
-          Start empty
-        </button>
+        {legacy && <button onClick={() => (useLegacy.setState({ offer: true }), go({ name: 'home' }), close())}>Import from this browser…</button>}
+        <button onClick={() => (close(), void signOut())}>Sign out</button>
         <div className="menu__note">
-          Prototype · data stays in this browser
-          <br />
+          {me && (
+            <>
+              Signed in as <b>{me.user.username}</b>
+              <br />
+            </>
+          )}
           <span className={`server-dot ${health?.status ?? (health === null ? 'down' : '')}`} />
           {serverText(health)}
         </div>

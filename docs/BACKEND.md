@@ -1,6 +1,6 @@
 # listd — backend plan (phase 2)
 
-Status: **B3 done**: the API for groups, tasks, lists, items and events, `/api/bootstrap`, `/api/capture` and undo. The web app still keeps its data in the browser until B4. B4 onwards are still a plan.
+Status: **B4 done**: the web app runs on the API, with sign-in and setup screens, optimistic saving with an outbox, error toasts, Settings and import of prototype data. B5 onwards are still a plan.
 
 ## Goals and constraints
 
@@ -163,8 +163,8 @@ email is sent, so **no SMTP is needed**.
   per-user salt. Without `LISTD_SECRET` (an environment variable, never in the
   database), a stolen database or backup can't be brute-forced offline;
   `openssl rand -hex 32` generates one. Without it the API still starts, so the stack
-  comes up and the problem is visible: `/api/health` reports `needs-config`, the menu
-  shows "LISTD_SECRET not set", the log says what to do, and every other endpoint
+  comes up and the problem is visible: `/api/health` reports `needs-config`, the app
+  shows a page explaining the fix, the log says what to do, and every other endpoint
   answers 503.
 - **Sessions:** httpOnly, `SameSite=Lax` cookie holding a random 256-bit token whose
   hash is stored. It lasts 90 days and is extended on use. The cookie is `Secure` when
@@ -304,21 +304,44 @@ returns `open: true` and the client navigates to it. If anything fails (no title
   list item also gives its list the new `seq` and `updated_at`.
 - `GET /api/sync?since=N` returns every row with `seq > N`, tombstones included, plus
   the new cursor. This is cheap with the `(workspace_id, seq)` indexes.
-- **Client in phase 2:** keep the Zustand store shape. Replace `persist(localStorage)`
-  with:
-  1. load from `/api/bootstrap`;
-  2. apply each action locally straight away (optimistic), then send it; roll back and
-     show a toast if it fails;
-  3. call `/api/sync` when the tab regains focus or comes back online, and every 60 s
-     while visible. Two devices converge within a minute.
+- **Client (B4):** the Zustand store keeps its action API; `persist(localStorage)` is
+  gone.
+  1. After sign-in the store loads `/api/bootstrap`. Completed tasks older than 7 days
+     are paged from `GET /api/tasks?done=true` (**Show older** in Completed).
+  2. Each action changes the store straight away (optimistic) and queues an operation
+     in the **outbox** (`web/src/outbox.ts`). The outbox sends one request at a time, in
+     order. Edits to the same row within 400 ms are merged into one PATCH. New rows use
+     client UUIDv7 ids, so a resend after a lost reply is harmless.
+  3. A server reply is applied to the store only if no newer change to that row is
+     still waiting.
+  4. **Offline** (network error, 502/503/504): the outbox keeps the operation, retries
+     with backoff (up to 30 s, and at once when the browser comes back online) and the
+     header shows **Offline · N waiting** with a retry button.
+  5. **Signed out** (401): the queue pauses and a sign-in overlay appears over the app;
+     signing back in as the same user resumes the queue, so nothing typed is lost.
+  6. **Rejected** (any other error): the operation and later ones for the same row are
+     dropped, an error toast shows the server's message, and the store reloads from
+     the server. A 404 on a delete counts as done.
+  7. The store reloads from `/api/bootstrap` when the tab regains focus after 30 s
+     away (B5 replaces this with `/api/sync`), and the page warns before closing while
+     changes are still waiting.
+  8. Undo uses the server: deleting shows **Undo**, which calls `/restore`; undoing a
+     quick-add deletes what it created, including new groups.
+- **B5:** call `/api/sync` when the tab regains focus or comes back online, and every
+  60 s while visible. Two devices converge within a minute.
 - **Conflicts:** last write wins per row, in server order. List items are separate rows,
   so two people ticking different groceries never conflict.
 - **Phase 3:** an IndexedDB queue of pending mutations, replayed in order when back
   online (safe because of idempotent client ids), plus a server-sent events stream
   (`/api/events`) for live updates.
-- **Migrating the prototype:** after first login, if this browser still has
-  `listd-proto-v1` data, offer **Import data from this browser**, which posts it to
-  `/api/import`.
+- **Migrating the prototype:** after sign-in, if this browser still has
+  `listd-proto-v1` data, Home shows a banner (and ☰ has **Import from this browser…**).
+  Import uses the normal create endpoints: groups first, reusing a server group with the
+  same name and parent, then tasks, lists with items, and events. A third-level group
+  folds into the subgroup above it. The plan keeps its ids, so an import interrupted by
+  a network failure can be retried without duplicates. When it finishes, the data moves
+  to `listd-proto-v1-imported` so the offer doesn't come back. `/api/import` (B5) is
+  for listd's own export files.
 
 ## Deployment
 
@@ -408,7 +431,7 @@ Other details:
 | B1 ✅ | Workspaces skeleton: `packages/shared` (parser moved), `api/` with `/api/health`, compose with `web` + `api` + volume, nginx proxy | `docker compose up` serves the SPA and `/api/health` returns 200 |
 | B2 ✅ | Schema and migrations; first-run setup with setup code; username + PIN login with the 5 + 1 lockout; `listd` admin CLI; scope guard; isolation tests | Can set up, log in, get locked and unlock from the console; auth and isolation suites pass |
 | B3 ✅ | CRUD for groups, tasks, lists and items, events; `/api/bootstrap`; `/api/capture`; restore | API tests pass, including capture parity |
-| B4 | Front end on the API: login and setup screens, optimistic store, error toasts, import of prototype data | The prototype's workflows all work against the server, on desktop and mobile |
+| B4 ✅ | Front end on the API: login and setup screens, optimistic store, error toasts, import of prototype data | The prototype's workflows all work against the server, on desktop and mobile |
 | B5 | `/api/sync` with focus, online and interval polling; search on FTS5; export and import; nightly backups | Two devices converge; a backup restores cleanly |
 | B6 | Hardening: security headers, non-root images, Settings ▸ Sessions, README notes for Portainer, the admin console commands and both tunnel options | Running on your Portainer stack through your existing tunnel, in daily use |
 

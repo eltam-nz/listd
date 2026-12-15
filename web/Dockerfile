@@ -10,7 +10,7 @@ COPY web/package.json web/
 RUN npm ci -w web -w packages/shared
 COPY packages/shared packages/shared
 COPY web web
-RUN npm test -w packages/shared && npm run typecheck -w web && npm run build -w web
+RUN npm test -w packages/shared -w web && npm run typecheck -w web && npm run build -w web
 
 # ---- serve it ----
 FROM nginx:1.27-alpine

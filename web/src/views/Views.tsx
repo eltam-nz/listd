@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, format } from 'date-fns';
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { CaptureBar } from '../components/CaptureBar';
+import { ImportBanner } from '../components/ImportBanner';
 import { Empty, EventRow, ListCard, Section, TaskRow } from '../components/Rows';
-import { groupTree, useData } from '../store';
+import { bySortKey, groupTree, useData } from '../store';
 import { byDue, byStart } from '../selectors';
 import { dayDiff, fromIso, iso, relDay, todayIso } from '../lib/dates';
 import { useUI } from '../ui';
@@ -37,6 +38,8 @@ export function HomeView() {
           {evToday.length} event{evToday.length === 1 ? '' : 's'}
         </p>
       </header>
+
+      <ImportBanner />
 
       <CaptureBar variant="inline" />
 
@@ -358,6 +361,14 @@ export function InboxView() {
 
 export function CompletedView() {
   const tasks = useData((s) => s.tasks);
+  const olderDone = useData((s) => s.olderDone);
+  const loadOlderDone = useData((s) => s.loadOlderDone);
+  const [loading, setLoading] = useState(false);
+  const more = async () => {
+    setLoading(true);
+    await loadOlderDone().catch(() => useUI.getState().showToast('Can’t reach the server.', [], 'error'));
+    setLoading(false);
+  };
   const done = tasks.filter((t) => t.done).sort((a, b) => (b.doneAt ?? '').localeCompare(a.doneAt ?? ''));
   const byDay = new Map<string, Task[]>();
   for (const t of done) {
@@ -366,7 +377,8 @@ export function CompletedView() {
   }
   return (
     <div className="view">
-      {!done.length && <Empty>Nothing completed yet.</Empty>}
+      {!done.length && olderDone === null && <Empty>Nothing completed yet.</Empty>}
+      {!done.length && olderDone !== null && <Empty>Nothing completed in the last week.</Empty>}
       {[...byDay.entries()].map(([d, ts]) => (
         <Section key={d} title={d === 'unknown' ? 'Earlier' : relDay(d)} count={ts.length}>
           <div className="card">
@@ -376,6 +388,11 @@ export function CompletedView() {
           </div>
         </Section>
       ))}
+      {olderDone !== null && (
+        <button className="link load-more" onClick={more} disabled={loading}>
+          {loading ? 'Loading…' : olderDone === undefined ? 'Show older' : 'Show more'}
+        </button>
+      )}
     </div>
   );
 }
@@ -405,7 +422,7 @@ export function ListsView() {
 export function GroupView({ id }: { id: ID }) {
   const { groups, tasks, lists, events } = useData();
   const group = groups.find((g) => g.id === id);
-  const subgroups = groups.filter((g) => g.parentId === id).sort((a, b) => a.order - b.order);
+  const subgroups = groups.filter((g) => g.parentId === id).sort(bySortKey);
   const tree = useMemo(() => groupTree(groups, id), [groups, id]);
   if (!group) return <Empty>This group no longer exists.</Empty>;
 

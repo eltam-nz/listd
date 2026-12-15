@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, CheckSquare, Folder, ListChecks, Search as SearchIcon, Trash2, X } from 'lucide-react';
 import { CaptureBar } from './CaptureBar';
 import { groupRefs, useData } from '../store';
+import { toastDeleted } from '../feedback';
 import { go, useUI } from '../ui';
 import { plusDays, relDay } from '../lib/dates';
 import { nextMonday } from 'date-fns';
@@ -116,6 +117,7 @@ function TaskDetail({ id, close }: { id: ID; close: () => void }) {
         onClick={() => {
           deleteTask(id);
           close();
+          toastDeleted('Task deleted', 'tasks', id);
         }}
       >
         <Trash2 size={15} /> Delete task
@@ -141,7 +143,7 @@ function EventDetail({ id, close }: { id: ID; close: () => void }) {
       <div className="field-row">
         <input type="time" value={ev.start ?? ''} onChange={(e) => up({ start: e.target.value || undefined })} />
         <span className="muted">to</span>
-        <input type="time" value={ev.end ?? ''} onChange={(e) => up({ end: e.target.value || undefined })} />
+        <input type="time" value={ev.end ?? ''} disabled={!ev.start} title={ev.start ? undefined : 'Set a start time first'} onChange={(e) => up({ end: e.target.value || undefined })} />
       </div>
       <div className="muted small">{ev.start ? '' : 'All-day event'}</div>
       <label>Group</label>
@@ -155,6 +157,7 @@ function EventDetail({ id, close }: { id: ID; close: () => void }) {
         onClick={() => {
           deleteEvent(id);
           close();
+          toastDeleted('Event deleted', 'events', id);
         }}
       >
         <Trash2 size={15} /> Delete event
@@ -239,37 +242,23 @@ export function SearchOverlay() {
 export function Toast() {
   const toast = useUI((s) => s.toast);
   const hide = useUI((s) => s.hideToast);
-  const openDetail = useUI((s) => s.openDetail);
-  const undo = useData((s) => s.undoCapture);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(hide, 5000);
+    const t = setTimeout(hide, toast.tone === 'error' ? 8000 : 5000);
     return () => clearTimeout(t);
   }, [toast, hide]);
   if (!toast) return null;
-  const c = toast.created;
   return (
-    <div className="toast" key={toast.key}>
+    <div className={`toast ${toast.tone === 'error' ? 'toast--error' : ''}`} key={toast.key} role={toast.tone === 'error' ? 'alert' : 'status'}>
       <span>{toast.message}</span>
-      {c && (
-        <button
-          onClick={() => {
-            hide();
-            if (c.kind === 'list') go({ name: 'list', id: c.id });
-            else openDetail({ kind: c.kind, id: c.id });
-          }}
-        >
-          View
+      {toast.actions.map((a) => (
+        <button key={a.label} onClick={a.run}>
+          {a.label}
         </button>
-      )}
-      {c && (
-        <button
-          onClick={() => {
-            undo(c);
-            hide();
-          }}
-        >
-          Undo
+      ))}
+      {toast.tone === 'error' && (
+        <button onClick={hide} aria-label="Dismiss">
+          <X size={14} />
         </button>
       )}
     </div>

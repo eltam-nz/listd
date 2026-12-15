@@ -8,7 +8,7 @@ export interface Group {
   icon?: string; // emoji
   color: string; // hex, used for the coloured bar / dot
   parentId: ID | null;
-  order: number;
+  sortKey: string; // order among siblings (see sortkey.ts)
 }
 
 /** Single-line checkbox item, optionally dated. */
@@ -23,12 +23,14 @@ export interface Task {
   doneAt?: string; // ISO
   notes?: string;
   createdAt: string; // ISO
+  sortKey?: string;
 }
 
 export interface ListItem {
   id: ID;
   text: string;
   done: boolean;
+  sortKey?: string;
 }
 
 /** A named collection of simple lines (groceries, packing, ideas...). */
@@ -38,6 +40,7 @@ export interface List {
   groupId: ID | null;
   items: ListItem[];
   pinned: boolean;
+  sortKey?: string;
   createdAt: string;
   updatedAt: string; // bumped by any change to the list or its items
 }

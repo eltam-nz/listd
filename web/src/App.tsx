@@ -17,6 +17,9 @@ import {
 } from 'lucide-react';
 import { Sidebar, NewGroupInput } from './components/Sidebar';
 import { CaptureSheet, Cheatsheet, DetailPanel, SearchOverlay, Toast } from './components/Overlays';
+import { SettingsSheet } from './components/Settings';
+import { SyncBadge } from './components/SyncBadge';
+import { toastDeleted } from './feedback';
 import { CompletedView, EventsView, GroupView, HomeView, InboxView, ListsView, ListView, TodayView, UpcomingView } from './views/Views';
 import { groupPath, groupRefs, useData } from './store';
 import { go, useRoute, useUI, type Route } from './ui';
@@ -77,6 +80,7 @@ export default function App() {
             <PanelLeft size={20} />
           </button>
           <HeadTitle route={route} />
+          <SyncBadge />
         </header>
         <div className="main__scroll">
           <RouteView route={route} />
@@ -96,6 +100,7 @@ export default function App() {
       <DetailPanel />
       <SearchOverlay />
       <Cheatsheet />
+      <SettingsSheet />
       <Toast />
     </div>
   );
@@ -185,6 +190,7 @@ function GroupHead({ id }: { id: string }) {
                   if (confirm(`Delete “${g.name}”? Its tasks, lists and events move to the Inbox.`)) {
                     deleteGroup(g.id);
                     go({ name: 'home' });
+                    toastDeleted(`Deleted “${g.name}”`, 'groups', g.id);
                   }
                   setMenu(false);
                 }}
@@ -241,6 +247,7 @@ function ListHead({ id }: { id: string }) {
                   if (confirm(`Delete list “${list.title}”?`)) {
                     deleteList(id);
                     go({ name: 'lists' });
+                    toastDeleted(`Deleted “${list.title}”`, 'lists', id);
                   }
                   setMenu(false);
                 }}

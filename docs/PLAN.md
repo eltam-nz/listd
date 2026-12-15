@@ -8,9 +8,9 @@ delivered as Docker containers.
 
 | Phase | Scope | Status |
 |-------|-------|--------|
-| **0. UI prototype** | Clickable front end with local demo data, shorthand parser and tests, Docker image | **This branch** |
+| 0. UI prototype | Clickable front end with local demo data, shorthand parser and tests, Docker image | Done |
 | 1. Lock the workflow | Review the prototype, settle the shorthand and the views, adjust the data model | Done (see Decisions) |
-| 2. Backend MVP | API and database, single user, the front end switched from localStorage to the API | In progress: B1–B3 done, see [BACKEND.md](BACKEND.md) |
+| 2. Backend MVP | API and database, single user, the front end switched from localStorage to the API | In progress: B1–B4 done, see [BACKEND.md](BACKEND.md) |
 | 3. Daily-driver polish | PWA install and offline queue, recurring items, reminders, drag to reorder, light theme | Not started |
 | 4. Extras | Multi-user and sharing, calendar import and export (ICS/CalDAV), email or share-sheet to Inbox | Not started |
 
@@ -58,16 +58,14 @@ for example email-to-Inbox, a CLI or a share target using the same grammar.
 
 ## Architecture
 
-### Now (phase 0)
+### Now (phase 2)
 
 ```
-browser ── nginx (static SPA, port 8080)
-             └── React + Vite + TypeScript, Zustand store saved to localStorage
+browser ── nginx (web: static SPA, port 8080)
+             └── /api/* ── api (Fastify, SQLite in the listd-data volume)
 ```
 
-### Phase 2
-
-Covered in full in [BACKEND.md](BACKEND.md): a Node + TypeScript API (Fastify), SQLite
+The SPA keeps an optimistic Zustand store and sends changes through an outbox. Covered in full in [BACKEND.md](BACKEND.md): a Node + TypeScript API (Fastify), SQLite
 through Drizzle, a shared package holding the parser and types, and a workspace-scoped
 schema so accounts can be added later.
 
@@ -77,7 +75,7 @@ schema so accounts can be added later.
 docker compose up --build      # → http://localhost:8080
 ```
 
-Development without Docker: `cd web && npm install && npm run dev` (port 5173).
+Development without Docker: `npm install` at the root, then `npm run dev:api` and `npm run dev:web` (port 5173).
 Run the tests with `npm test`; they are also run during the Docker build.
 
 ## Decisions (from prototype review)
