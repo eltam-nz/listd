@@ -93,4 +93,4 @@ Run the tests with `npm test`; they are also run during the Docker build.
 | 7 | Recurrence | Not in the first backend version |
 | 8 | Accounts | Single user first; the codebase is designed so accounts can be added later |
 
-Backend design and its decisions (Cloudflare tunnel, username + PIN with trusted devices, private + shared workspaces, browser-detected timezone): [BACKEND.md](BACKEND.md).
+Backend design and its decisions (existing Cloudflare tunnel, username + PIN with a 5 + 1 lockout unlocked from the console, private + shared workspaces, browser-detected timezone): [BACKEND.md](BACKEND.md).
