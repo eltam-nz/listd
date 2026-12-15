@@ -1,8 +1,9 @@
 /** Thin client for the listd API. Grows in milestone B4, when the store moves off localStorage. */
 
 export interface Health {
-  status: 'ok' | 'degraded';
+  status: 'ok' | 'degraded' | 'needs-config';
   version: string;
+  setupNeeded?: boolean;
   checks: Record<string, string>;
 }
 

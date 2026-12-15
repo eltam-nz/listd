@@ -191,6 +191,20 @@ export function NewGroupInput({ parentId, done }: { parentId: string | null; don
   );
 }
 
+function serverText(health: Health | null | undefined) {
+  if (health === undefined) return 'Checking server…';
+  if (health === null) return 'Server not reachable';
+  const state =
+    health.status === 'needs-config'
+      ? 'LISTD_SECRET not set'
+      : health.status === 'degraded'
+        ? 'degraded'
+        : health.setupNeeded
+          ? 'waiting for first-run setup'
+          : 'connected';
+  return `Server ${health.version} · ${state}`;
+}
+
 function MainMenu({ close }: { close: () => void }) {
   const { resetDemo, clearAll } = useData();
   const setCheatsheet = useUI((s) => s.setCheatsheet);
@@ -219,11 +233,7 @@ function MainMenu({ close }: { close: () => void }) {
           Prototype · data stays in this browser
           <br />
           <span className={`server-dot ${health?.status ?? (health === null ? 'down' : '')}`} />
-          {health === undefined
-            ? 'Checking server…'
-            : health
-              ? `Server ${health.version} · ${health.status === 'ok' ? 'connected' : 'degraded'}`
-              : 'Server not reachable'}
+          {serverText(health)}
         </div>
       </div>
     </>

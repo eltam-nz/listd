@@ -7,7 +7,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./parser": "./src/parser.ts",
-    "./types": "./src/types.ts"
+    "./types": "./src/types.ts",
+    "./ids": "./src/ids.ts",
+    "./pin": "./src/pin.ts"
   },
   "scripts": {
     "test": "vitest run",

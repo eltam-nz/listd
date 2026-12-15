@@ -1,4 +1,4 @@
-// Bundles the API into dist/main.js. @listd/shared is TypeScript source, so it is bundled in;
+// Bundles the API into dist/main.js and the admin CLI into dist/cli.js. @listd/shared is TypeScript source, so it is bundled in;
 // the API's own runtime dependencies stay external and are installed in the image.
 import { build } from 'esbuild';
 import { readFileSync } from 'node:fs';
@@ -6,8 +6,8 @@ import { readFileSync } from 'node:fs';
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url)));
 
 await build({
-  entryPoints: ['src/main.ts'],
-  outfile: 'dist/main.js',
+  entryPoints: ['src/main.ts', 'src/cli.ts'],
+  outdir: 'dist',
   bundle: true,
   platform: 'node',
   target: 'node22',

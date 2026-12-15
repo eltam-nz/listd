@@ -3,10 +3,16 @@
 To-do list, project manager and task manager, built for low-friction personal organisation.
 
 **Status:** the UI is a working prototype that keeps its data in your browser. The backend
-is being built in milestones; **B1** (project structure, API container, `/api` proxy) is
-done. See [docs/PLAN.md](docs/PLAN.md) and [docs/BACKEND.md](docs/BACKEND.md).
+is being built in milestones. **B1** (project structure, API container, `/api` proxy) and
+**B2** (accounts and sign-in on the server) are done. The sign-in screens arrive with B4,
+when the app moves its data to the server; until then B2 is used through the API and
+the admin console. See [docs/PLAN.md](docs/PLAN.md) and [docs/BACKEND.md](docs/BACKEND.md).
 
 ## Run it
+
+```bash
+export LISTD_SECRET=$(openssl rand -hex 32)   # keep this value; see below
+```
 
 ```bash
 docker compose up --build
@@ -24,13 +30,51 @@ The stack has two containers:
 To check the server, open ☰ in the app (it shows "Server 0.2.0 · connected"), or
 visit http://localhost:8080/api/health.
 
+### LISTD_SECRET
+
+Required. It protects the stored PINs: a copied database or backup is useless
+without it. Generate it once with `openssl rand -hex 32`, store it somewhere other
+than the backups, and **never change it** (every PIN stops working). Without it the
+stack still starts, but the menu shows "LISTD_SECRET not set" and the API refuses
+everything else.
+
+### First run
+
+With no accounts yet, the `api` log shows a line containing
+`FIRST-RUN SETUP CODE: XXXX-XXXX`. Until the setup screen arrives in B4, create the
+account in the api container's console instead (see below) with `listd create-user`,
+or set `LISTD_ADMIN_USERNAME`, `LISTD_ADMIN_EMAIL` and `LISTD_ADMIN_PIN` on the stack
+for an unattended setup (remove `LISTD_ADMIN_PIN` afterwards).
+
+### Sign-in and lockout
+
+Sign-in is a username and a 6-digit PIN. After 5 wrong PINs there is a 5-minute wait
+for one last try; if that is wrong too, sign-in for that username locks until you
+unlock it from the console. Devices that are already signed in keep working.
+Obvious PINs (`111111`, `123456`, `121212`, common choices) are refused.
+
+### Admin console
+
+In Portainer: **Containers ▸ the api container ▸ Console ▸ Connect** (`/bin/sh`). From
+the host: `docker compose exec api listd …`.
+
+| Command | Does |
+|---------|------|
+| `listd status` | Number of users and which usernames are locked |
+| `listd status <username>` | Failed attempts, wait or lock, recent attempts with IPs |
+| `listd unlock <username>` | Clears the lock and the failure count |
+| `listd reset-pin <username>` | New PIN (asked twice), unlocks, signs out all devices |
+| `listd sessions <username> [--revoke-all]` | Lists signed-in devices, or signs them all out |
+| `listd create-user` | Creates an account (asks for username, email, PIN) |
+
 ### Portainer
 
 Stacks ▸ Add stack ▸ Repository, branch `working`, compose path `docker-compose.yml`.
 To update, use **Pull and redeploy** with **Re-pull image and redeploy** turned on.
 
-`LISTD_SECRET` isn't used yet. It becomes required at milestone B2 (sign-in); you can
-add it now with `openssl rand -hex 32`.
+Add `LISTD_SECRET` under **Environment variables** before deploying. The other
+optional settings (`LISTD_ADMIN_*`, `LISTD_SESSION_DAYS`, `LISTD_DEFAULT_TZ`) are listed
+in [docs/BACKEND.md](docs/BACKEND.md#configuration).
 
 ## Develop
 

@@ -1,6 +1,6 @@
 # listd — backend plan (phase 2)
 
-Status: **B1 done** (project structure, API container, nginx `/api` proxy). B2 onwards are still a plan.
+Status: **B2 done** (schema and migrations, first-run setup, username + PIN sign-in with the 5 + 1 lockout, `listd` admin CLI). B3 onwards are still a plan.
 
 ## Goals and constraints
 
@@ -23,7 +23,7 @@ multiple accounts in the UI, sharing, and calendar sync.
 | Database | **SQLite** (`better-sqlite3`, WAL mode) | One file on a volume, no database container, backup is a file copy, plenty for a household |
 | ORM and migrations | **Drizzle** and drizzle-kit | Typed SQL with no heavy runtime; migrations are plain SQL files committed to the repo |
 | Search | SQLite **FTS5** | Built in; covers titles, list items and notes |
-| PIN hashing | argon2id (`@node-rs/argon2`) over an HMAC with a server secret | A leaked database alone can't be used to brute-force PINs offline |
+| PIN hashing | scrypt (Node's built-in `crypto`, N=2^15, r=8, p=1) over an HMAC with a server secret | A leaked database alone can't be used to brute-force PINs offline; no native add-on to build |
 | Logging | pino (Fastify's default) | JSON logs that show up properly in Portainer |
 | Tests | vitest with `fastify.inject` against in-memory SQLite | Fast, with no server or container needed |
 
@@ -159,10 +159,13 @@ email is sent, so **no SMTP is needed**.
   million. The remaining risk is a guessable PIN, so setting a PIN rejects common
   choices: repeated digits (`111111`), runs (`123456`, `654321`, `012345`), repeated
   pairs and triples (`121212`, `123123`), and a list of the most-used PINs.
-- **Storage:** the PIN is hashed as `argon2id(HMAC-SHA256(LISTD_SECRET, pin))`. Without
-  `LISTD_SECRET` (an environment variable, never in the database), a stolen database
-  or backup can't be brute-forced offline. The API refuses to start without it;
-  `openssl rand -hex 32` generates one.
+- **Storage:** the PIN is hashed as `scrypt(HMAC-SHA256(LISTD_SECRET, pin))` with a
+  per-user salt. Without `LISTD_SECRET` (an environment variable, never in the
+  database), a stolen database or backup can't be brute-forced offline;
+  `openssl rand -hex 32` generates one. Without it the API still starts, so the stack
+  comes up and the problem is visible: `/api/health` reports `needs-config`, the menu
+  shows "LISTD_SECRET not set", the log says what to do, and every other endpoint
+  answers 503.
 - **Sessions:** httpOnly, `SameSite=Lax` cookie holding a random 256-bit token whose
   hash is stored. It lasts 90 days and is extended on use. The cookie is `Secure` when
   the request arrives over HTTPS (Cloudflare sets `X-Forwarded-Proto: https`), and not
@@ -173,10 +176,12 @@ email is sent, so **no SMTP is needed**.
 
 The API image includes a `listd` command. In Portainer, open **Containers ▸
 listd-api ▸ Console ▸ Connect** (`/bin/sh`) and run it there. From the host,
-`docker exec -it <api container> listd …` works too.
+`docker exec -it <api container> listd …` works too. Times are shown in the
+container's timezone (UTC unless you set `TZ`).
 
 | Command | Does |
 |---------|------|
+| `listd status` | Number of users and which usernames are locked |
 | `listd status <username>` | Failures so far, retry time or lock time, recent attempts with IPs |
 | `listd unlock <username>` | Clears the lock and the failure count |
 | `listd reset-pin <username>` | Prompts for a new PIN twice (same rules as the app), clears any lock, signs out all sessions |
@@ -189,7 +194,8 @@ A forgotten PIN is handled with `reset-pin`; there is no email reset.
 
 The internet can reach listd as soon as the tunnel points at it, so setup can't be left
 open. On first start with no users, the API prints a **one-time setup code** to its log,
-visible in Portainer. The **Create your account** screen (username, email, PIN twice)
+visible in Portainer (look for `FIRST-RUN SETUP CODE`). A new code is printed after a
+restart, or after 10 wrong entries. The **Create your account** screen (username, email, PIN twice)
 asks for it, and the timezone is taken from the browser. Setup closes for good once a
 user exists. Alternatively, run `listd create-user` in the console, or set
 `LISTD_ADMIN_USERNAME`, `LISTD_ADMIN_EMAIL` and `LISTD_ADMIN_PIN` for an unattended setup.
@@ -311,7 +317,7 @@ services:
   api:
     build: { context: ., dockerfile: api/Dockerfile }
     environment:
-      LISTD_SECRET: ${LISTD_SECRET:?set LISTD_SECRET}
+      LISTD_SECRET: ${LISTD_SECRET:-}      # required; see Configuration
       LISTD_ADMIN_USERNAME: ${LISTD_ADMIN_USERNAME:-}
       LISTD_ADMIN_EMAIL: ${LISTD_ADMIN_EMAIL:-}
       LISTD_ADMIN_PIN: ${LISTD_ADMIN_PIN:-}
@@ -350,7 +356,7 @@ Other details:
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `LISTD_SECRET` | **required** | Server secret used to hash PINs (`openssl rand -hex 32`). Changing it invalidates every PIN |
+| `LISTD_SECRET` | **required** | Server secret used to hash PINs and keep sessions (`openssl rand -hex 32`, at least 32 characters). Changing it invalidates every PIN. Without it the API runs in `needs-config` mode |
 | `LISTD_PORT` | `8080` | Host port for the web container (LAN access and option 1 of the tunnel) |
 | `LISTD_DATA_DIR` | `/data` | SQLite file and backups |
 | `LISTD_ADMIN_USERNAME` / `LISTD_ADMIN_EMAIL` / `LISTD_ADMIN_PIN` | unset | Unattended first-run account |
@@ -383,7 +389,7 @@ Other details:
 | # | Deliverable | Done when |
 |---|-------------|-----------|
 | B1 ✅ | Workspaces skeleton: `packages/shared` (parser moved), `api/` with `/api/health`, compose with `web` + `api` + volume, nginx proxy | `docker compose up` serves the SPA and `/api/health` returns 200 |
-| B2 | Schema and migrations; first-run setup with setup code; username + PIN login with the 5 + 1 lockout; `listd` admin CLI; scope guard; isolation tests | Can set up, log in, get locked and unlock from the console; auth and isolation suites pass |
+| B2 ✅ | Schema and migrations; first-run setup with setup code; username + PIN login with the 5 + 1 lockout; `listd` admin CLI; scope guard; isolation tests | Can set up, log in, get locked and unlock from the console; auth and isolation suites pass |
 | B3 | CRUD for groups, tasks, lists and items, events; `/api/bootstrap`; `/api/capture`; restore | API tests pass, including capture parity |
 | B4 | Front end on the API: login and setup screens, optimistic store, error toasts, import of prototype data | The prototype's workflows all work against the server, on desktop and mobile |
 | B5 | `/api/sync` with focus, online and interval polling; search on FTS5; export and import; nightly backups | Two devices converge; a backup restores cleanly |

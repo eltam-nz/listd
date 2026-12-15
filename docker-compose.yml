@@ -22,8 +22,16 @@ services:
     image: listd-api:dev
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      # Required from milestone B2 (sign-in). Generate with: openssl rand -hex 32
+      # Required. Signs PINs and sessions; keep it safe and never change it (PINs stop working).
+      # Generate with: openssl rand -hex 32
       LISTD_SECRET: ${LISTD_SECRET:-}
+      # Optional: create the first account unattended instead of using the setup code in the log.
+      LISTD_ADMIN_USERNAME: ${LISTD_ADMIN_USERNAME:-}
+      LISTD_ADMIN_EMAIL: ${LISTD_ADMIN_EMAIL:-}
+      LISTD_ADMIN_PIN: ${LISTD_ADMIN_PIN:-}
+      LISTD_SESSION_DAYS: ${LISTD_SESSION_DAYS:-90}
+      # Fallback when a browser doesn't report its timezone
+      LISTD_DEFAULT_TZ: ${LISTD_DEFAULT_TZ:-Pacific/Auckland}
     volumes:
       - listd-data:/data
     restart: unless-stopped
