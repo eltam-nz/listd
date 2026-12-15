@@ -3,10 +3,10 @@
 To-do list, project manager and task manager, built for low-friction personal organisation.
 
 **Status:** the UI is a working prototype that keeps its data in your browser. The backend
-is being built in milestones. **B1** (project structure, API container, `/api` proxy) and
-**B2** (accounts and sign-in on the server) are done. The sign-in screens arrive with B4,
-when the app moves its data to the server; until then B2 is used through the API and
-the admin console. See [docs/PLAN.md](docs/PLAN.md) and [docs/BACKEND.md](docs/BACKEND.md).
+is being built in milestones. **B1** (project structure, API container, `/api` proxy),
+**B2** (accounts and sign-in) and **B3** (the API for groups, tasks, lists, events and
+quick-add) are done. B4 switches the app over to the server and adds the sign-in
+screens; until then the server side is used through the API and the admin console. See [docs/PLAN.md](docs/PLAN.md) and [docs/BACKEND.md](docs/BACKEND.md).
 
 ## Run it
 

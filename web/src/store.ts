@@ -2,12 +2,12 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { CalEvent, Group, ID, List, Mode, Task } from '@listd/shared/types';
 import type { GroupRef, ParseResult } from '@listd/shared/parser';
+import { colorForNewGroup } from '@listd/shared/colors';
 import { seed } from './seed';
 
 const uid = (p: string) => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 const nowIso = () => new Date().toISOString();
 
-export const GROUP_COLORS = ['#4a8fe7', '#5bb974', '#a46ee0', '#e5534b', '#f0883e', '#f0b429', '#3fb8af', '#d16ba5'];
 
 export interface Created {
   kind: Mode;
@@ -75,7 +75,7 @@ export const useData = create<DataState>()(
         set((s) => {
           const parent = s.groups.find((g) => g.id === parentId);
           const siblings = s.groups.filter((g) => g.parentId === parentId);
-          const color = parent?.color ?? GROUP_COLORS[s.groups.filter((g) => !g.parentId).length % GROUP_COLORS.length];
+          const color = colorForNewGroup(s.groups.filter((g) => !g.parentId).length, parent?.color);
           return { groups: [...s.groups, { id, name, icon, color, parentId, order: siblings.length }] };
         });
         return id;

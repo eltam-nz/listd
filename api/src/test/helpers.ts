@@ -1,4 +1,6 @@
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
+import { uuidv7 } from '@listd/shared/ids';
+import { createAccount } from '../auth/accounts';
 import { loadConfig } from '../config';
 import { openDb } from '../db/client';
 import { buildApp } from '../server';
@@ -58,3 +60,26 @@ export async function setupAlice(app: FastifyInstance) {
 
 export const login = (app: FastifyInstance, username: string, pin: string, headers?: Record<string, string>) =>
   api(app).post('/api/auth/login', { username, pin }, undefined, headers);
+
+/** An API client signed in with `cookie`. Response bodies parsed as JSON for convenience. */
+export function as(app: FastifyInstance, cookie: string) {
+  const a = api(app);
+  return {
+    get: (url: string) => a.get(url, cookie),
+    post: (url: string, body?: unknown) => a.post(url, body ?? {}, cookie),
+    patch: (url: string, body: unknown) => a.patch(url, body, cookie),
+    del: (url: string) => a.del(url, cookie),
+  };
+}
+
+/** Alice (via setup, Pacific/Auckland) and Bob (Europe/London), each signed in. */
+export async function twoUsers(clock = new FakeClock()) {
+  const ctx = await makeApp({}, clock);
+  const aliceCookie = await setupAlice(ctx.app);
+  await createAccount(ctx.db, BOB, { secret: SECRET, defaultTimezone: 'UTC', scrypt: FAST_SCRYPT });
+  const bobCookie = cookieOf(await login(ctx.app, 'bob', BOB.pin))!;
+  return { ...ctx, alice: as(ctx.app, aliceCookie), bob: as(ctx.app, bobCookie), aliceCookie, bobCookie };
+}
+
+/** A UUIDv7 for client-supplied ids. */
+export const newId = () => uuidv7();

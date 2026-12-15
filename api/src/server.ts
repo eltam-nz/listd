@@ -3,6 +3,7 @@ import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { sql } from 'drizzle-orm';
 import { ZodError } from 'zod';
 import { authRoutes } from './auth/routes';
+import { contentRoutes } from './content/routes';
 import { countUsers } from './auth/accounts';
 import type { ScryptParams } from './auth/crypto';
 import { SetupCode } from './auth/setup';
@@ -120,6 +121,7 @@ export async function buildApp(config: Config, opts: AppOptions = {}): Promise<F
   });
 
   await authRoutes(app, { db, config, clock, setup, scrypt: opts.scrypt });
+  await contentRoutes(app, { db, clock });
 
   return app;
 }

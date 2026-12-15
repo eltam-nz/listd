@@ -7,6 +7,8 @@
  * - Content belongs to a workspace (not a user) so accounts and sharing can be added later.
  * - Content rows are soft-deleted (deleted_at) and carry `seq`, the workspace's change
  *   counter at their last write, which drives sync.
+ * - Deleting a group moves its tasks, lists and events to the Inbox (group_id null) and
+ *   remembers the group in `orphaned_from`, so restoring the group puts them back.
  */
 import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
@@ -94,6 +96,9 @@ export const loginEvents = sqliteTable(
 
 /* ------------------------------------------------------------------ content */
 
+/** Group a row was in when that group was deleted (cleared by any later move). */
+const orphanedFrom = () => text('orphaned_from');
+
 const content = {
   workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
   ...timestamps,
@@ -128,6 +133,7 @@ export const tasks = sqliteTable(
     notes: text('notes'),
     sortKey: text('sort_key').notNull(),
     createdBy: text('created_by'),
+    orphanedFrom: orphanedFrom(),
     ...content,
   },
   (t) => [
@@ -146,6 +152,7 @@ export const lists = sqliteTable(
     pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
     sortKey: text('sort_key').notNull(),
     createdBy: text('created_by'),
+    orphanedFrom: orphanedFrom(),
     ...content, // updated_at is also bumped by item changes
   },
   (t) => [index('lists_ws_seq_idx').on(t.workspaceId, t.seq), index('lists_ws_updated_idx').on(t.workspaceId, t.updatedAt)],
@@ -176,6 +183,7 @@ export const events = sqliteTable(
     location: text('location'),
     notes: text('notes'),
     createdBy: text('created_by'),
+    orphanedFrom: orphanedFrom(),
     ...content,
   },
   (t) => [index('events_ws_seq_idx').on(t.workspaceId, t.seq), index('events_ws_date_idx').on(t.workspaceId, t.date)],

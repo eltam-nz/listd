@@ -1,6 +1,6 @@
 # listd — backend plan (phase 2)
 
-Status: **B2 done** (schema and migrations, first-run setup, username + PIN sign-in with the 5 + 1 lockout, `listd` admin CLI). B3 onwards are still a plan.
+Status: **B3 done**: the API for groups, tasks, lists, items and events, `/api/bootstrap`, `/api/capture` and undo. The web app still keeps its data in the browser until B4. B4 onwards are still a plan.
 
 ## Goals and constraints
 
@@ -218,8 +218,21 @@ Endpoints: `GET`/`POST /api/setup`, `POST /api/auth/login`, `POST /api/auth/logo
 
 JSON over `/api`. Errors use RFC 9457 `application/problem+json`, for example
 `{ type, title, status, detail, errors? }`. All mutating endpoints accept client ids and
-are **idempotent**: repeating a create with the same id returns the existing row. That
-makes retries and an offline queue safe.
+are **idempotent**: repeating a create with the same id returns the existing row (200
+instead of 201). That makes retries and an offline queue safe. An id that is already
+used elsewhere, or by a deleted row, is a 409.
+
+The request schemas (zod) and response types live in `@listd/shared/api`, so the API
+validates with exactly what the web client sends. Conventions:
+
+- Responses use `null` for absent values. In a PATCH, `null` clears a field and a
+  missing key leaves it alone. Unknown keys are refused (400).
+- Every row carries `createdAt`, `updatedAt` and `seq` (see Sync).
+- Order is a **sort key** (`sortKey`, fractional indexing from `@listd/shared/sortkey`):
+  moving an item between two others rewrites only that row. New rows go last.
+- Rows in another workspace answer exactly like missing ones (404), and can't be used as
+  a `groupId` or `parentId` (400).
+- A `viewer` membership can read but gets 403 on every write (no API sets roles yet).
 
 ### Session and setup
 
@@ -240,12 +253,12 @@ makes retries and an offline queue safe.
 |--------|------|---------|
 | GET | `/api/bootstrap` | Everything for the first screen in one request: groups; open tasks; tasks done in the last 7 days; lists with items; events from 30 days ago onwards; the sync cursor |
 | POST | `/api/capture` | Quick-add from text (see below) |
-| GET/POST/PATCH/DELETE | `/api/groups[/:id]` | DELETE moves contents to the Inbox |
-| GET/POST/PATCH/DELETE | `/api/tasks[/:id]` | `GET ?done=true&before=<cursor>` pages through Completed |
-| GET/POST/PATCH/DELETE | `/api/lists[/:id]` | |
-| POST/PATCH/DELETE | `/api/lists/:id/items[/:itemId]` | POST accepts several items; `POST /api/lists/:id/clear-done` |
-| GET/POST/PATCH/DELETE | `/api/events[/:id]` | `GET ?from=&to=` |
-| POST | `/api/:type/:id/restore` | Undo a delete (soft-deleted rows are kept for 30 days) |
+| GET/POST/PATCH/DELETE | `/api/groups[/:id]` | Listed in tree order (each group, then its subgroups). Group › Subgroup only, names unique among siblings. DELETE also deletes subgroups and moves their contents to the Inbox |
+| GET/POST/PATCH/DELETE | `/api/tasks[/:id]` | `GET` gives open tasks `{ tasks, next: null }`; `?done=true&limit=&before=<next>` pages through Completed, newest first. `done: true/false` ticks and unticks |
+| GET/POST/PATCH/DELETE | `/api/lists[/:id]` | Lists come with their items. `GET /api/lists` is most recently edited first. POST accepts `items` |
+| POST/PATCH/DELETE | `/api/lists/:id/items[/:itemId]` | POST takes `{ items: [...] }` and returns `{ added }`. `POST /api/lists/:id/clear-done` returns `{ cleared: [ids] }` |
+| GET/POST/PATCH/DELETE | `/api/events[/:id]` | `GET ?from=&to=` (inclusive; default from 30 days ago). An end before the start means past midnight |
+| POST | `/api/{groups,tasks,lists,items,events}/:id/restore` | Undo a delete within 30 days (410 after). Restoring a group brings back its subgroups and the contents that moved to the Inbox, unless they were moved since. A task, list or event whose group is gone comes back to the Inbox. An item needs its list back first (409) |
 | GET | `/api/sync?since=<seq>` | Changed rows and tombstones since the cursor |
 | GET | `/api/search?q=` | FTS5, results grouped by kind |
 | GET | `/api/export` · POST `/api/import` | Full JSON export and import |
@@ -265,8 +278,10 @@ edited" order right on every device.
   "contextGroupId": null,
   "ids": { "item": "0193…", "groups": ["0193…"] }   // client ids, for optimistic UI
 }
-// response 201
+// response 201 (200 for a repeat with the same ids, or when a list is only opened)
 { "created": { "kind": "task", "task": { … } }, "groups": [ … newly created … ] }
+// list mode
+{ "created": { "kind": "list", "list": { …, "items": [ … ] }, "added": [ … ], "appended": true, "open": false }, "groups": [] }
 ```
 
 The server runs the **same `parseQuick`** from `@listd/shared`, with `now` taken in the
@@ -276,15 +291,17 @@ normally just confirms it. Because quick-add is a text endpoint, later channels 
 email-to-Inbox address, a CLI, an iOS Shortcut, a share target) only need to send
 `text`.
 
-List mode follows the UI rules: `Name: a, b` appends to an existing list or creates
-one. A list name with no items returns `{ kind: "list", open: true }` and the client
-navigates to it.
+List mode follows the UI rules: `Name: a, b` appends to the most recently edited list
+with that name (a `gr` is then ignored) or creates one. A list name with no items
+returns `open: true` and the client navigates to it. If anything fails (no title,
+`gr a/b/c`, an id clash) nothing is created, groups included.
 
 ## Sync and the client data layer
 
 - Every write in a workspace takes the next value of `workspaces.seq_counter`, inside
-  the same transaction, and stores it in the row's `seq`. A delete is an update that
-  sets `deleted_at`.
+  the same transaction, and stores it in the row's `seq`; all rows touched by one
+  request share that value. A delete is an update that sets `deleted_at`. Editing a
+  list item also gives its list the new `seq` and `updated_at`.
 - `GET /api/sync?since=N` returns every row with `seq > N`, tombstones included, plus
   the new cursor. This is cheap with the `(workspace_id, seq)` indexes.
 - **Client in phase 2:** keep the Zustand store shape. Replace `persist(localStorage)`
@@ -390,7 +407,7 @@ Other details:
 |---|-------------|-----------|
 | B1 ✅ | Workspaces skeleton: `packages/shared` (parser moved), `api/` with `/api/health`, compose with `web` + `api` + volume, nginx proxy | `docker compose up` serves the SPA and `/api/health` returns 200 |
 | B2 ✅ | Schema and migrations; first-run setup with setup code; username + PIN login with the 5 + 1 lockout; `listd` admin CLI; scope guard; isolation tests | Can set up, log in, get locked and unlock from the console; auth and isolation suites pass |
-| B3 | CRUD for groups, tasks, lists and items, events; `/api/bootstrap`; `/api/capture`; restore | API tests pass, including capture parity |
+| B3 ✅ | CRUD for groups, tasks, lists and items, events; `/api/bootstrap`; `/api/capture`; restore | API tests pass, including capture parity |
 | B4 | Front end on the API: login and setup screens, optimistic store, error toasts, import of prototype data | The prototype's workflows all work against the server, on desktop and mobile |
 | B5 | `/api/sync` with focus, online and interval polling; search on FTS5; export and import; nightly backups | Two devices converge; a backup restores cleanly |
 | B6 | Hardening: security headers, non-root images, Settings ▸ Sessions, README notes for Portainer, the admin console commands and both tunnel options | Running on your Portainer stack through your existing tunnel, in daily use |
