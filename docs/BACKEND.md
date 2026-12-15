@@ -23,7 +23,8 @@ multiple accounts in the UI, sharing, and calendar sync.
 | Database | **SQLite** (`better-sqlite3`, WAL mode) | One file on a volume, no database container, backup is a file copy, plenty for a household |
 | ORM and migrations | **Drizzle** and drizzle-kit | Typed SQL with no heavy runtime; migrations are plain SQL files committed to the repo |
 | Search | SQLite **FTS5** | Built in; covers titles, list items and notes |
-| Password hashing | argon2id (`@node-rs/argon2`) | Current best practice, prebuilt binaries |
+| PIN hashing | argon2id (`@node-rs/argon2`) over an HMAC with a server secret | A leaked database alone can't be used to brute-force PINs offline |
+| Email | nodemailer over SMTP (optional) | PIN resets and new-device codes; written to the logs when SMTP isn't set |
 | Logging | pino (Fastify's default) | JSON logs that show up properly in Portainer |
 | Tests | vitest with `fastify.inject` against in-memory SQLite | Fast, with no server or container needed |
 
@@ -50,7 +51,7 @@ listd/
 │     ├─ main.ts         reads config, runs migrations, listens
 │     ├─ config.ts       env parsing (zod)
 │     ├─ db/             schema.ts, client.ts, fts.ts
-│     ├─ auth/           sessions, password, first-run setup, guard
+│     ├─ auth/           sessions, PIN, trusted devices, email codes, first-run setup, guard
 │     ├─ scope.ts        request context: { userId, workspaceId }
 │     ├─ routes/         bootstrap, capture, groups, tasks, lists, events, sync, search, export
 │     └─ services/       business logic: capture, group paths, sort keys, tombstones
@@ -80,12 +81,17 @@ Shared columns on every content table:
 undo and sync tombstones), `seq` (sync cursor, see below).
 
 ```sql
-users        (id, email UNIQUE, name, password_hash, timezone DEFAULT 'Pacific/Auckland',
-              created_at, updated_at)
+users        (id, username UNIQUE COLLATE NOCASE, email UNIQUE COLLATE NOCASE, display_name,
+              pin_hash, timezone /*detected at setup*/, failed_logins INTEGER DEFAULT 0,
+              locked_until NULL, created_at, updated_at)
 workspaces   (id, name, created_at, updated_at, seq_counter INTEGER DEFAULT 0)
 memberships  (user_id, workspace_id, role CHECK (role IN ('owner','editor','viewer')),
               PRIMARY KEY (user_id, workspace_id))
-sessions     (id_hash PRIMARY KEY, user_id, created_at, expires_at, last_seen_at, user_agent)
+sessions     (id_hash PRIMARY KEY, user_id, device_id, created_at, expires_at, last_seen_at)
+devices      (id, user_id, name /*from user agent*/, trusted_at, last_seen_at, revoked_at NULL)
+email_codes  (id, user_id, purpose CHECK (purpose IN ('device','pin_reset')), code_hash,
+              device_id NULL, attempts INTEGER DEFAULT 0, expires_at, used_at NULL)
+login_events (id, user_id NULL, username_tried, ip, device_id NULL, outcome, at)  -- audit, kept 90 days
 
 groups       (id, workspace_id, parent_id NULL REFERENCES groups, name, icon NULL, color,
               sort_key, created_at, updated_at, deleted_at NULL, seq)
@@ -105,7 +111,10 @@ search       FTS5(kind, id UNINDEXED, workspace_id UNINDEXED, text)  -- kept in 
 Notes:
 
 - **Dates and times are local** (`due_date`, `date`, `HH:mm`), interpreted in the user's
-  `timezone`. "Due Friday" stays Friday wherever the server runs or the clock changes.
+  `timezone`. That timezone is detected from the browser at setup
+  (`Intl.DateTimeFormat().resolvedOptions().timeZone`), falls back to
+  `Pacific/Auckland`, and can be changed in settings. If a device reports a different
+  zone, for example when you travel, the app asks once whether to switch. "Due Friday" stays Friday wherever the server runs or the clock changes.
   Only audit columns are UTC instants.
 - **`sort_key`** is a fractional-index string, so moving one item in a drag-and-drop
   reorder (a later feature) updates one row.
@@ -124,32 +133,72 @@ Route handlers never touch the database directly. They call services that take a
 that no endpoint can read or change the other's rows. This is what makes "add
 accounts later" safe.
 
-## Auth
+## Auth: username and 6-digit PIN
 
-**Now:** one account, password login, long sessions.
+Login is a **username and a 6-digit PIN**, and each account is linked to an email
+address. Because listd will be on the internet through a Cloudflare tunnel, the PIN
+can't be the only safeguard: a million combinations is easy to work through without
+limits. Three layers make it safe while keeping day-to-day use to one PIN entry per
+device every 90 days.
 
-- **First run:** if the `users` table is empty, the SPA shows a **Create your account**
-  screen (`POST /api/setup`). This creates the user, a personal workspace and an owner
-  membership. Alternatively, set `LISTD_ADMIN_EMAIL` and `LISTD_ADMIN_PASSWORD` to do
-  this unattended. Setup closes once a user exists.
-- **Login:** `POST /api/auth/login` sets an httpOnly, `SameSite=Lax` cookie holding a
-  random 256-bit token. Only its SHA-256 hash is stored in `sessions`. Sessions last
-  90 days and slide forward on use, so you rarely log in on your own devices. Logout
-  deletes the row.
-- **CSRF:** SameSite=Lax, plus every mutating request must send
-  `Content-Type: application/json` and an `X-Listd: 1` header. Browsers won't send
-  that header cross-site without CORS, and CORS stays disabled.
-- **Rate limiting:** login is limited to 5 tries per minute per IP and per email
-  (`@fastify/rate-limit`).
-- **Cookie `Secure` flag:** set automatically when the request arrives over HTTPS. nginx
-  forwards `X-Forwarded-Proto`, and Fastify's `trustProxy` is limited to the web container.
-- Optional `LISTD_TRUSTED_HEADER=Remote-User` for people already running SSO in front
-  (Authelia, Authentik). When set, the header's value is mapped to a user and the
-  password screen is skipped. Off by default.
+### 1. Trusted devices (the main protection)
 
-**Later (accounts):** `LISTD_ALLOW_SIGNUP`, invitations into a workspace, a workspace
-switcher in the UI, and roles enforced in services. All of these add tables and
-endpoints; the existing schema doesn't change.
+- A browser has to be **trusted** before its PIN login is accepted. Trusted status is
+  recorded as a long-lived, httpOnly `listd_device` cookie (an id plus a random secret
+  whose hash is in `devices`).
+- **A new device** asks for username and PIN, then for a **6-digit code emailed to the
+  account address**. The code is valid for 15 minutes and allows 5 tries. Once
+  entered, the device is trusted for 1 year; listing a device under Settings ▸ Devices
+  and revoking it ends that.
+- **A known device** only needs username and PIN. Nobody can guess a PIN without first
+  having access to your email.
+- **No SMTP configured:** codes go to the API container's log, which you can read in
+  Portainer. That's fine for a single admin; set up SMTP before adding other people.
+- `LISTD_DEVICE_CHECK=off` turns this layer off for LAN-only installs. The default is `on`.
+
+### 2. Throttling and lockout
+
+- **Per account:** after 5 wrong PINs, wait 1 minute, then 5 more minutes, then
+  15 minutes, doubling up to 24 hours. A correct login resets this. Every lockout
+  sends a notification email.
+- **Per IP:** 20 failed logins an hour. The client IP comes from `CF-Connecting-IP`,
+  trusted only when the request arrives from the cloudflared container.
+- **Uniform responses:** wrong username, wrong PIN and locked account give the same
+  error and take the same time, so the login form can't be used to discover usernames.
+- **Optional:** add a Cloudflare WAF rate-limit rule on `/api/auth/*` for extra protection at the edge.
+
+### 3. Storage
+
+- The PIN is hashed as `argon2id(HMAC-SHA256(LISTD_SECRET, pin))`. Without
+  `LISTD_SECRET` (an environment variable, never in the database), a stolen
+  database or backup can't be brute-forced offline. The API won't start without it;
+  `openssl rand -hex 32` generates one.
+- Session cookies are httpOnly, `Secure`, `SameSite=Lax`, a random 256-bit token
+  whose hash is stored, lasting 90 days and extended on use.
+- **CSRF:** mutating requests must be JSON and carry an `X-Listd: 1` header. CORS stays off.
+
+### Flows
+
+| Flow | Steps |
+|------|-------|
+| First run | No users yet: the SPA shows **Create your account** (username, email, PIN twice). Timezone is detected from the browser. That browser becomes the first trusted device. Or set `LISTD_ADMIN_USERNAME`, `LISTD_ADMIN_EMAIL` and `LISTD_ADMIN_PIN` to create it unattended. Setup closes once a user exists. |
+| Login, known device | Username and PIN, then signed in |
+| Login, new device | Username and PIN, then the emailed code, then signed in and the device trusted |
+| Forgot PIN | Enter username or email, receive a code, set a new PIN. All other sessions are signed out |
+| Change PIN or email | Requires the current PIN; changing email also needs a code sent to the new address |
+| Manage devices | Settings ▸ Devices lists trusted devices with last-seen times; revoke one to sign it out |
+
+Endpoints: `POST /api/setup`, `/api/auth/login`, `/api/auth/verify-device`,
+`/api/auth/logout`, `/api/auth/pin-reset/request`, `/api/auth/pin-reset/confirm`;
+`GET`/`DELETE /api/me/devices[/:id]`.
+
+### Later: more accounts
+
+This auth model works the same for many users. Adding accounts means an admin
+"Invite user" action (it sends an email; the invitee picks a username and PIN), a
+workspace switcher, and roles enforced in services. Each person has a private
+workspace and can be added to **shared workspaces**, for example one for a
+household. All of this adds tables and endpoints; the existing schema doesn't change.
 
 ## API
 
@@ -164,10 +213,12 @@ makes retries and an offline queue safe.
 |--------|------|---------|
 | GET | `/api/health` | Liveness and database check (used by the Docker health check) |
 | GET | `/api/setup` | `{ needed: boolean }` |
-| POST | `/api/setup` | Create the first user and workspace |
-| POST | `/api/auth/login` · `/api/auth/logout` | |
+| POST | `/api/setup` | Create the first user, workspace and trusted device |
+| POST | `/api/auth/login` · `/api/auth/verify-device` · `/api/auth/logout` | See Auth |
+| POST | `/api/auth/pin-reset/request` · `/api/auth/pin-reset/confirm` | |
 | GET | `/api/me` | User, timezone, workspaces, current workspace |
-| PATCH | `/api/me` | Name, timezone, password change |
+| PATCH | `/api/me` | Display name and timezone; PIN and email changes need the current PIN |
+| GET/DELETE | `/api/me/devices[/:id]` | List and revoke trusted devices |
 
 ### Data
 
@@ -240,46 +291,79 @@ navigates to it.
 
 ## Deployment
 
+listd is reached from the internet through a **Cloudflare Tunnel**. cloudflared runs as
+a service in the same stack and connects out to Cloudflare, so **no host port has to
+be published** and the router needs no port forwarding. A LAN port is optional.
+
 ```yaml
 services:
-  web:                       # nginx: SPA + reverse proxy, the only published port
+  web:                       # nginx: SPA + /api reverse proxy
     build: { context: ., dockerfile: web/Dockerfile }
-    ports: ["${LISTD_PORT:-8080}:80"]
+    ports: ["${LISTD_PORT:-8080}:80"]   # optional: LAN access; remove for tunnel-only
     depends_on: { api: { condition: service_healthy } }
   api:
     build: { context: ., dockerfile: api/Dockerfile }
     environment:
-      LISTD_DATA_DIR: /data
+      LISTD_SECRET: ${LISTD_SECRET:?set LISTD_SECRET}
+      LISTD_PUBLIC_URL: ${LISTD_PUBLIC_URL:-}
+      LISTD_ADMIN_USERNAME: ${LISTD_ADMIN_USERNAME:-}
       LISTD_ADMIN_EMAIL: ${LISTD_ADMIN_EMAIL:-}
-      LISTD_ADMIN_PASSWORD: ${LISTD_ADMIN_PASSWORD:-}
+      LISTD_ADMIN_PIN: ${LISTD_ADMIN_PIN:-}
+      SMTP_URL: ${SMTP_URL:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     volumes: ["listd-data:/data"]
     healthcheck: { test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/health"] }
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN}
+    depends_on: [web]
+    restart: unless-stopped
 volumes:
   listd-data:
 ```
 
-- nginx gains `location /api/ { proxy_pass http://api:3000; }` and forwards the
-  `X-Forwarded-*` headers. The API is not published on the host.
-- The API container runs migrations at startup in one transaction and refuses to start
-  if they fail. It runs as a non-root user, and the image is about 60 MB
-  (node:22-alpine, production dependencies only).
+- **Tunnel setup** in the Cloudflare dashboard: Zero Trust ▸ Networks ▸ Tunnels ▸
+  Create ▸ Docker. Copy the token into the stack's `TUNNEL_TOKEN` variable in
+  Portainer, then add a public hostname (for example `listd.yourdomain`) pointing to
+  service `http://web:80`. If you already run cloudflared elsewhere, leave this service
+  out and point your existing tunnel at the host's LAN port instead.
+- **HTTPS** is handled by Cloudflare. `LISTD_PUBLIC_URL` (for example
+  `https://listd.yourdomain`) is used in email links. Cookies are always `Secure`;
+  browsers accept that over plain `http://localhost`, but not over a plain-HTTP LAN IP.
+  If you also want LAN access by IP, set `LISTD_INSECURE_LAN=true`, which drops
+  `Secure` only on requests that didn't come through the tunnel.
+- **Header trust:** nginx forwards `X-Forwarded-Proto` and `CF-Connecting-IP`. The API
+  trusts them only from the web container's network.
+- **Optional extra protection:** Cloudflare Access in front (an email one-time code at
+  the edge). It isn't needed with trusted devices and makes logging in slower, so it's
+  off in this plan.
+- The API runs migrations at startup in one transaction and refuses to start if they
+  fail. It runs as a non-root user, and the image is about 60 MB.
 - **Backups:** each night the API writes `/data/backups/listd-YYYY-MM-DD.sqlite` using
   SQLite's online backup API. That copy is consistent even while the app is in use,
   and the last `LISTD_BACKUP_KEEP` copies are kept (default 14). Restoring means
   stopping the stack, copying a backup to `/data/listd.sqlite` and starting it again.
-  The JSON export is the portable option.
+  The JSON export is the portable option. Backups hold hashed PINs, which are useless
+  without `LISTD_SECRET`; keep that secret somewhere other than the backups.
 
 ### Configuration
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `LISTD_PORT` | `8080` | Host port for the web container |
+| `LISTD_SECRET` | **required** | Server secret used to hash PINs and sign tokens (`openssl rand -hex 32`) |
+| `TUNNEL_TOKEN` | required for the cloudflared service | Cloudflare tunnel token |
+| `LISTD_PUBLIC_URL` | unset | Public HTTPS address, used in emails |
+| `LISTD_PORT` | `8080` | Optional LAN port for the web container |
+| `LISTD_INSECURE_LAN` | `false` | Allow non-Secure cookies on plain-HTTP LAN requests |
 | `LISTD_DATA_DIR` | `/data` | SQLite file and backups |
-| `LISTD_ADMIN_EMAIL` / `LISTD_ADMIN_PASSWORD` | unset | Unattended first-run account |
+| `LISTD_ADMIN_USERNAME` / `LISTD_ADMIN_EMAIL` / `LISTD_ADMIN_PIN` | unset | Unattended first-run account |
+| `LISTD_DEVICE_CHECK` | `on` | Email code for new devices (`off` only for LAN-only installs) |
+| `SMTP_URL` / `SMTP_FROM` | unset | e.g. `smtps://user:pass@smtp.example.com:465`; without it, codes go to the logs |
 | `LISTD_SESSION_DAYS` | `90` | Session lifetime |
-| `LISTD_TRUSTED_HEADER` | unset | Reverse-proxy SSO header (e.g. `Remote-User`) |
 | `LISTD_BACKUP_KEEP` | `14` | Nightly backups to keep (`0` turns them off) |
-| `LISTD_DEFAULT_TZ` | `Pacific/Auckland` | Timezone for the first user |
+| `LISTD_DEFAULT_TZ` | `Pacific/Auckland` | Fallback when the browser doesn't report a timezone |
 | `LOG_LEVEL` | `info` | pino log level |
 
 ## Testing
@@ -290,6 +374,9 @@ volumes:
   validation errors, idempotent repeats, soft delete and restore, capture parity
   (server result equals the client parse for the same input), sync cursor
   correctness, and **workspace isolation**.
+- **Auth:** lockout timing and backoff, uniform error responses, a new device being
+  refused without its email code, a revoked device being refused, PIN reset ending
+  other sessions, and hashes not verifying under a different `LISTD_SECRET`.
 - **End to end (phase 2 exit):** Playwright against `docker compose up`: first-run
   setup, quick-add in each mode, tick and untick, a second browser context seeing the
   change after a sync.
@@ -300,15 +387,23 @@ volumes:
 | # | Deliverable | Done when |
 |---|-------------|-----------|
 | B1 | Workspaces skeleton: `packages/shared` (parser moved), `api/` with `/api/health`, compose with `web` + `api` + volume, nginx proxy | `docker compose up` serves the SPA and `/api/health` returns 200 |
-| B2 | Schema and migrations, first-run setup, login and sessions, scope guard, isolation tests | Can create an account and log in; isolation suite passes |
+| B2 | Schema and migrations; first-run setup; username + PIN login with trusted devices, email codes (SMTP or log), lockout and PIN reset; scope guard; isolation tests | Can set up, log in, trust a second device by code; auth and isolation suites pass |
 | B3 | CRUD for groups, tasks, lists and items, events; `/api/bootstrap`; `/api/capture`; restore | API tests pass, including capture parity |
 | B4 | Front end on the API: login and setup screens, optimistic store, error toasts, import of prototype data | The prototype's workflows all work against the server, on desktop and mobile |
 | B5 | `/api/sync` with focus, online and interval polling; search on FTS5; export and import; nightly backups | Two devices converge; a backup restores cleanly |
-| B6 | Hardening: rate limits, security headers, non-root images, Portainer deploy notes in the README | Deployed on your Portainer stack and in daily use |
+| B6 | Hardening: security headers, non-root images, cloudflared service, Settings ▸ Devices, Portainer and tunnel deploy notes in the README | Running on your Portainer stack through your Cloudflare tunnel, in daily use |
+
+## Decisions
+
+| Question | Decision |
+|----------|----------|
+| Exposure | Internet, through a Cloudflare tunnel (cloudflared in the stack; LAN port optional) |
+| Sign-in | Username and 6-digit PIN linked to an account email, plus trusted devices, lockout and a server secret |
+| Future accounts | Both private and shared workspaces |
+| Timezone | Detected from the browser at setup, editable; fallback Pacific/Auckland |
 
 ## Open questions
 
-1. **Exposure:** LAN only, or reachable from the internet through a reverse proxy with HTTPS? This decides whether `Secure` cookies are mandatory and how strict rate limiting should be.
-2. **Existing SSO:** do you run Authelia, Authentik or similar in front of your services? If so, `LISTD_TRUSTED_HEADER` could replace the password screen.
-3. **Future accounts:** separate private spaces for each person, shared spaces (one household workspace), or both? The workspace model supports both; it changes which comes first.
-4. **Timezone:** default to `Pacific/Auckland`, or detect from the first browser that signs in?
+1. **New-device email code:** is one emailed code per new device (then PIN only on that device for a year) acceptable? It's what makes a 6-digit PIN safe to expose to the internet.
+2. **Email sending:** do you have SMTP available (Gmail app password, Fastmail, Brevo, your own mail server)? Without it, codes appear in the container logs, which works for you alone.
+3. **cloudflared:** run a new cloudflared service in this stack, or point an existing tunnel at listd?
