@@ -9,7 +9,7 @@
  * See docs/SHORTHAND.md for the full grammar.
  */
 import { addDays, addMonths, format, startOfDay } from 'date-fns';
-import type { ID, Mode } from '../types';
+import type { ID, Mode } from './types';
 
 export interface GroupRef {
   id: ID;

@@ -20,7 +20,7 @@ import { CaptureSheet, Cheatsheet, DetailPanel, SearchOverlay, Toast } from './c
 import { CompletedView, EventsView, GroupView, HomeView, InboxView, ListsView, ListView, TodayView, UpcomingView } from './views/Views';
 import { groupPath, groupRefs, useData } from './store';
 import { go, useRoute, useUI, type Route } from './ui';
-import type { Mode } from './types';
+import type { Mode } from '@listd/shared/types';
 
 const TITLES: Partial<Record<Route['name'], [string, typeof Inbox]>> = {
   inbox: ['Inbox', Inbox],

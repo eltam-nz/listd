@@ -1,6 +1,6 @@
 # listd — backend plan (phase 2)
 
-Status: **proposal for review**. Nothing here is built yet.
+Status: **B1 done** (project structure, API container, nginx `/api` proxy). B2 onwards are still a plan.
 
 ## Goals and constraints
 
@@ -39,7 +39,6 @@ listd/
 ├─ packages/
 │  └─ shared/            @listd/shared: imported by web and api
 │     ├─ parser.ts       shorthand parser (moved from web/src/lib)
-│     ├─ dates.ts
 │     ├─ schemas.ts      zod schemas: Group, Task, List, ListItem, Event, Capture…
 │     └─ types.ts        z.infer<> types (replace web/src/types.ts)
 ├─ api/
@@ -339,7 +338,7 @@ Other details:
   `CF-Connecting-IP` to the API, which uses them for the cookie's `Secure` flag and for
   the IP in `login_events`.
 - The API runs migrations at startup in one transaction and refuses to start if they
-  fail. It runs as a non-root user, and the image is about 60 MB.
+  fail. It runs as a non-root user; the image is about 270 MB on disk, most of it the Node base image.
 - **Backups:** each night the API writes `/data/backups/listd-YYYY-MM-DD.sqlite` using
   SQLite's online backup API. That copy is consistent even while the app is in use,
   and the last `LISTD_BACKUP_KEEP` copies are kept (default 14). Restoring means
@@ -383,7 +382,7 @@ Other details:
 
 | # | Deliverable | Done when |
 |---|-------------|-----------|
-| B1 | Workspaces skeleton: `packages/shared` (parser moved), `api/` with `/api/health`, compose with `web` + `api` + volume, nginx proxy | `docker compose up` serves the SPA and `/api/health` returns 200 |
+| B1 ✅ | Workspaces skeleton: `packages/shared` (parser moved), `api/` with `/api/health`, compose with `web` + `api` + volume, nginx proxy | `docker compose up` serves the SPA and `/api/health` returns 200 |
 | B2 | Schema and migrations; first-run setup with setup code; username + PIN login with the 5 + 1 lockout; `listd` admin CLI; scope guard; isolation tests | Can set up, log in, get locked and unlock from the console; auth and isolation suites pass |
 | B3 | CRUD for groups, tasks, lists and items, events; `/api/bootstrap`; `/api/capture`; restore | API tests pass, including capture parity |
 | B4 | Front end on the API: login and setup screens, optimistic store, error toasts, import of prototype data | The prototype's workflows all work against the server, on desktop and mobile |

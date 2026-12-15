@@ -1,0 +1,23 @@
+{
+  "name": "@listd/shared",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "description": "Code shared by the listd web app and API: shorthand parser and data types. Consumed as TypeScript source and bundled by each app.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./parser": "./src/parser.ts",
+    "./types": "./src/types.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "date-fns": "^4.4.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

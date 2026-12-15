@@ -177,7 +177,11 @@ kbd {
 .menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border-radius: 7px; text-align: left; }
 .menu button:hover { background: rgba(255,255,255,.07); }
 .menu .danger { color: var(--red); }
-.menu__note { padding: 8px 10px 4px; font-size: 12px; color: var(--faint); border-top: 1px solid var(--line); margin-top: 4px; }
+.menu__note { padding: 8px 10px 4px; font-size: 12px; color: var(--faint); border-top: 1px solid var(--line); margin-top: 4px; line-height: 1.7; }
+.server-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); margin-right: 6px; }
+.server-dot.ok { background: var(--green); }
+.server-dot.degraded { background: var(--orange); }
+.server-dot.down { background: var(--red); }
 
 /* ------------------------------------------------------------------ main */
 .main { display: flex; flex-direction: column; min-width: 0; background: var(--main); position: relative; }

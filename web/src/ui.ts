@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import type { Created } from './store';
-import type { ID, Mode } from './types';
+import type { ID, Mode } from '@listd/shared/types';
 
 /* ------------------------------------------------------------------ routing (hash based, so the back button works on mobile) */
 

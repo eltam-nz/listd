@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useData, groupTree } from './store';
 import { dayDiff, todayIso } from './lib/dates';
-import type { CalEvent, Task } from './types';
+import type { CalEvent, Task } from '@listd/shared/types';
 
 export const byDue = (a: Task, b: Task) =>
   (a.due ?? '9999').localeCompare(b.due ?? '9999') ||

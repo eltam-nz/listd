@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { CalEvent, Group, ID, List, Mode, Task } from './types';
-import type { GroupRef, ParseResult } from './lib/parser';
+import type { CalEvent, Group, ID, List, Mode, Task } from '@listd/shared/types';
+import type { GroupRef, ParseResult } from '@listd/shared/parser';
 import { seed } from './seed';
 
 const uid = (p: string) => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;

@@ -1,28 +1,32 @@
-# listd — UI prototype stage.
+# listd
 #   docker compose up --build        -> http://localhost:8080
-# The api + db services are sketched (commented) for the next phase; see docs/PLAN.md.
+# In Portainer: Stacks > Add stack > Repository, compose path docker-compose.yml.
+# Only the web container publishes a port; it serves the app and proxies /api to the api container.
 services:
   web:
-    build: ./web
+    build:
+      context: .
+      dockerfile: web/Dockerfile
     image: listd-web:dev
     ports:
       - "${LISTD_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
-  # api:
-  #   build: ./api
-  #   environment:
-  #     DATABASE_URL: postgres://listd:listd@db:5432/listd
-  #   depends_on: [db]
-  #
-  # db:
-  #   image: postgres:17-alpine
-  #   environment:
-  #     POSTGRES_USER: listd
-  #     POSTGRES_PASSWORD: listd
-  #     POSTGRES_DB: listd
-  #   volumes:
-  #     - listd-db:/var/lib/postgresql/data
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    image: listd-api:dev
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Required from milestone B2 (sign-in). Generate with: openssl rand -hex 32
+      LISTD_SECRET: ${LISTD_SECRET:-}
+    volumes:
+      - listd-data:/data
+    restart: unless-stopped
 
-# volumes:
-#   listd-db:
+volumes:
+  listd-data:

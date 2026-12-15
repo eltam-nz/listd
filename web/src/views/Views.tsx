@@ -7,7 +7,7 @@ import { groupTree, useData } from '../store';
 import { byDue, byStart } from '../selectors';
 import { dayDiff, fromIso, iso, relDay, todayIso } from '../lib/dates';
 import { useUI } from '../ui';
-import type { CalEvent, ID, Task } from '../types';
+import type { CalEvent, ID, Task } from '@listd/shared/types';
 
 /* ------------------------------------------------------------------ Home */
 

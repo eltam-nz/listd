@@ -6,7 +6,7 @@ import { go, useUI } from '../ui';
 import { plusDays, relDay } from '../lib/dates';
 import { nextMonday } from 'date-fns';
 import { iso } from '../lib/dates';
-import type { ID } from '../types';
+import type { ID } from '@listd/shared/types';
 
 /* ------------------------------------------------------------------ capture sheet (FAB / mobile) */
 

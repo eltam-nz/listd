@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { getHealth, type Health } from '../api';
 import {
   CalendarClock,
   CalendarDays,
@@ -16,7 +17,7 @@ import {
 import { useData } from '../store';
 import { useCounts, useGroupCount } from '../selectors';
 import { go, href, useRoute, useUI, type Route } from '../ui';
-import type { Group } from '../types';
+import type { Group } from '@listd/shared/types';
 
 const TILES: { route: Route; label: string; icon: typeof Inbox; tone: string; count: keyof ReturnType<typeof useCounts> }[] = [
   { route: { name: 'inbox' }, label: 'Inbox', icon: Inbox, tone: 'blue', count: 'inbox' },
@@ -193,6 +194,12 @@ export function NewGroupInput({ parentId, done }: { parentId: string | null; don
 function MainMenu({ close }: { close: () => void }) {
   const { resetDemo, clearAll } = useData();
   const setCheatsheet = useUI((s) => s.setCheatsheet);
+  const [health, setHealth] = useState<Health | null | undefined>(undefined);
+  useEffect(() => {
+    const ac = new AbortController();
+    getHealth(ac.signal).then(setHealth);
+    return () => ac.abort();
+  }, []);
   return (
     <>
       <div className="menu-backdrop" onClick={close} />
@@ -208,7 +215,16 @@ function MainMenu({ close }: { close: () => void }) {
         >
           Start empty
         </button>
-        <div className="menu__note">Prototype · data stays in this browser</div>
+        <div className="menu__note">
+          Prototype · data stays in this browser
+          <br />
+          <span className={`server-dot ${health?.status ?? (health === null ? 'down' : '')}`} />
+          {health === undefined
+            ? 'Checking server…'
+            : health
+              ? `Server ${health.version} · ${health.status === 'ok' ? 'connected' : 'degraded'}`
+              : 'Server not reachable'}
+        </div>
       </div>
     </>
   );

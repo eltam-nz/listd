@@ -1,5 +1,5 @@
 import { addDays, format } from 'date-fns';
-import type { CalEvent, Group, List, Task } from './types';
+import type { CalEvent, Group, List, Task } from '@listd/shared/types';
 
 const d = (n: number) => format(addDays(new Date(), n), 'yyyy-MM-dd');
 const now = new Date().toISOString();

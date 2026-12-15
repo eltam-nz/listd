@@ -2,7 +2,7 @@ import { Check, Clock, ListChecks, MapPin, Pin } from 'lucide-react';
 import { groupPath, useData } from '../store';
 import { dayDiff, fmtTime, fmtTimeShort, relDay } from '../lib/dates';
 import { go, useUI } from '../ui';
-import type { CalEvent, ID, List, Task } from '../types';
+import type { CalEvent, ID, List, Task } from '@listd/shared/types';
 
 export function GroupTag({ id, compact }: { id: ID | null; compact?: boolean }) {
   const groups = useData((s) => s.groups);

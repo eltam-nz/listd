@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, CheckSquare, Clock, CornerDownLeft, Flag, Folder, HelpCircle, ListChecks, Timer, X } from 'lucide-react';
 import { formatDistanceToNowStrict } from 'date-fns';
-import { listColon, parseQuick, type ParsedToken, type ParseResult } from '../lib/parser';
+import { listColon, parseQuick, type ParsedToken, type ParseResult } from '@listd/shared/parser';
 import { groupPath, groupRefs, groupTree, useData } from '../store';
 import { go, useUI } from '../ui';
 import { relDay, fmtTimeShort } from '../lib/dates';
-import type { List, Mode } from '../types';
+import type { List, Mode } from '@listd/shared/types';
 
 export const MODES: { mode: Mode; label: string; icon: typeof CheckSquare; placeholder: string }[] = [
   { mode: 'task', label: 'Task', icon: CheckSquare, placeholder: 'gr Lamp complete wiring fri' },
