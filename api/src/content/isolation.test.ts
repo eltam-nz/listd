@@ -20,7 +20,13 @@ describe('workspace isolation', () => {
   it('Bob sees none of Alice’s data', async () => {
     const { bob } = await aliceHasEverything();
     const b = (await bob.get('/api/bootstrap')).json();
-    expect(b).toMatchObject({ groups: [], tasks: [], lists: [], events: [], cursor: 0, timezone: 'Europe/London' });
+    expect(b).toMatchObject({ groups: [], tasks: [], lists: [], events: [], timezone: 'Europe/London' });
+    expect(b.cursor).toMatch(/\.0$/);
+    const s = (await bob.get(`/api/sync?since=${b.cursor}`)).json();
+    expect(s).toMatchObject({ reset: false, groups: [], tasks: [], lists: [], events: [] });
+    const found = (await bob.get('/api/search?q=secret')).json();
+    expect(found).toMatchObject({ groups: [], tasks: [], lists: [], events: [] });
+    expect((await bob.get('/api/export')).json()).toMatchObject({ groups: [], tasks: [], lists: [], events: [] });
     for (const url of ['/api/groups', '/api/lists', '/api/events?from=2000-01-01']) expect((await bob.get(url)).json()).toEqual([]);
     expect((await bob.get('/api/tasks')).json().tasks).toEqual([]);
     expect((await bob.get('/api/tasks?done=true')).json().tasks).toEqual([]);

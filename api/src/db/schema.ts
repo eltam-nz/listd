@@ -188,3 +188,38 @@ export const events = sqliteTable(
   },
   (t) => [index('events_ws_seq_idx').on(t.workspaceId, t.seq), index('events_ws_date_idx').on(t.workspaceId, t.date)],
 );
+
+/* ------------------------------------------------------------------ database-wide */
+
+/**
+ * Key/value settings for the whole database. `sync_epoch` identifies this copy of the
+ * data: backups get a new one, so a client whose sync cursor came from another copy
+ * (for example before a restore) reloads instead of syncing.
+ */
+export const meta = sqliteTable('meta', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+});
+
+/* ------------------------------------------------------------------ search */
+
+/**
+ * One row per live searchable thing, kept in step by triggers on the content tables
+ * (migration 0002) and indexed by the FTS5 table `search_fts` (external content, rowid =
+ * `id`). An INTEGER PRIMARY KEY keeps the rowids stable, which FTS5 relies on.
+ */
+export const searchDocs = sqliteTable(
+  'search_docs',
+  {
+    id: integer('id').primaryKey(),
+    kind: text('kind', { enum: ['group', 'task', 'list', 'item', 'event'] }).notNull(),
+    refId: text('ref_id').notNull(),
+    workspaceId: text('workspace_id').notNull(),
+    /** The list, for an item. */
+    parentId: text('parent_id'),
+    title: text('title').notNull(),
+    /** Notes; for events also the location. */
+    body: text('body').notNull().default(''),
+  },
+  (t) => [uniqueIndex('search_docs_ref_uq').on(t.kind, t.refId)],
+);

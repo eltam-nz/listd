@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { formatDistanceToNowStrict } from 'date-fns';
-import { LogOut, Monitor, X } from 'lucide-react';
+import { Download, LogOut, Monitor, Upload, X } from 'lucide-react';
+import type { ImportResult } from '@listd/shared/api';
+import { describeImport } from '../lib/describe';
 import { PIN_PROBLEM_TEXT, pinProblem } from '@listd/shared/pin';
-import { api, ApiError, type Me } from '../api';
-import { signOut, updateMe, useSession } from '../session';
+import { api, ApiError, NetworkError, type Me } from '../api';
+import { signOut, sync, updateMe, useSession } from '../session';
 import { useUI } from '../ui';
 import { PinInput } from './PinInput';
 
@@ -31,6 +33,7 @@ export function SettingsSheet() {
         <Account me={me} />
         <ChangePin />
         <Devices />
+        <YourData />
         <button className="btn" onClick={() => (close(), void signOut())}>
           <LogOut size={15} /> Sign out
         </button>
@@ -140,6 +143,50 @@ function Devices() {
           )}
         </div>
       ))}
+    </section>
+  );
+}
+
+function YourData() {
+  const [msg, setMsg] = useState<{ text: string; ok?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  const importFile = async (f: File) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      let json: unknown;
+      try {
+        json = JSON.parse(await f.text());
+      } catch {
+        throw new Error('That file isn’t a listd export (it isn’t JSON).');
+      }
+      const r = await api.post<ImportResult>('/api/import', json);
+      setMsg({ ok: true, text: describeImport(r) });
+      void sync();
+    } catch (e) {
+      setMsg({ text: e instanceof ApiError ? (e.problem.detail ?? e.problem.title) : e instanceof NetworkError || !(e instanceof Error) ? 'Can’t reach the server.' : e.message });
+    }
+    setBusy(false);
+    if (file.current) file.current.value = '';
+  };
+  return (
+    <section className="form">
+      <h3>Your data</h3>
+      <p className="muted small">Export saves everything as a file. Importing an export adds what isn’t here yet; nothing here is changed or deleted.</p>
+      <div className="row-btns">
+        <a className="btn sm" href="/api/export" download>
+          <Download size={15} /> Export
+        </a>
+        <button className="btn sm" disabled={busy} onClick={() => file.current?.click()}>
+          <Upload size={15} /> {busy ? 'Importing…' : 'Import a file…'}
+        </button>
+        <input ref={file} type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && void importFile(e.target.files[0])} />
+      </div>
+      {msg && <div className={msg.ok ? 'muted small' : 'field-error'}>{msg.text}</div>}
+      <p className="muted small">
+        The server also keeps a backup of everything each night. To list or restore them, run <code>listd backups</code> in the api container’s console.
+      </p>
     </section>
   );
 }

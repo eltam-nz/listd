@@ -16,7 +16,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Sidebar, NewGroupInput } from './components/Sidebar';
-import { CaptureSheet, Cheatsheet, DetailPanel, SearchOverlay, Toast } from './components/Overlays';
+import { CaptureSheet, Cheatsheet, DetailPanel, Toast } from './components/Overlays';
+import { SearchOverlay } from './components/Search';
 import { SettingsSheet } from './components/Settings';
 import { SyncBadge } from './components/SyncBadge';
 import { toastDeleted } from './feedback';

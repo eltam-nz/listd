@@ -13,16 +13,19 @@ import {
   ItemsCreate,
   ListCreate,
   ListPatch,
+  ExportFile,
   TaskCreate,
   TaskPatch,
   type BootstrapDto,
+  type ImportResult,
 } from '@listd/shared/api';
 import { addDaysIso, todayIn } from '@listd/shared/time';
 import { findUserById } from '../auth/accounts';
 import { scopeOf } from '../auth/routes';
 import type { Clock } from '../clock';
 import type { DB } from '../db/client';
-import { tasks as tasksTable, workspaces } from '../db/schema';
+import { tasks as tasksTable } from '../db/schema';
+import { HttpProblem } from '../problem';
 import { capture } from './capture';
 import { write, type Ctx } from './common';
 import { createEvent, deleteEvent, eventDto, eventsBetween, patchEvent, requireEvent, restoreEvent } from './events';
@@ -42,7 +45,10 @@ import {
   restoreItem,
   restoreList,
 } from './lists';
+import { search } from './search';
+import { changesSince, currentCursor } from './sync';
 import { createTask, deleteTask, doneSince, doneTasks, openTasks, patchTask, requireTask, restoreTask, taskDto } from './tasks';
+import { exportWorkspace, importWorkspace } from './transfer';
 
 const IdParam = z.object({ id: Id });
 const ItemParams = z.object({ id: Id, itemId: Id });
@@ -54,6 +60,11 @@ const TaskQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 const EventQuery = z.object({ from: DateStr.optional(), to: DateStr.optional() });
+const SyncQuery = z.object({ since: z.string().max(100) });
+const SearchQuery = z.object({ q: z.string().max(200) });
+
+/** Import files can be large (an export of years of tasks). */
+const IMPORT_BODY_LIMIT = 50 * 1024 * 1024;
 
 export async function contentRoutes(app: FastifyInstance, deps: { db: DB; clock: Clock }) {
   const { db, clock } = deps;
@@ -76,11 +87,33 @@ export async function contentRoutes(app: FastifyInstance, deps: { db: DB; clock:
         tasks: [...openTasks(tx, w), ...doneSince(tx, w, new Date(now.getTime() - 7 * 86_400_000).toISOString())].map(taskDto),
         lists: allLists(tx, w),
         events: eventsBetween(tx, w, addDaysIso(today, -30)).map(eventDto),
-        cursor: tx.select({ seq: workspaces.seqCounter }).from(workspaces).where(eq(workspaces.id, w)).get()!.seq,
+        cursor: currentCursor(tx, w),
         today,
         timezone: tz,
       };
     });
+  });
+
+  /* ---------------------------------------------------------------- sync and search */
+
+  app.get('/api/sync', async (req) => changesSince(db, ws(req), SyncQuery.parse(req.query).since));
+  app.get('/api/search', async (req) => search(db, ws(req), SearchQuery.parse(req.query).q));
+
+  /* ---------------------------------------------------------------- export and import */
+
+  app.get('/api/export', async (req, reply) => {
+    const file = exportWorkspace(db, ws(req), clock());
+    const name = `listd-export-${todayIn(timezone(req), clock())}.json`;
+    return reply
+      .header('content-disposition', `attachment; filename="${name}"`)
+      .header('cache-control', 'no-store')
+      .type('application/json; charset=utf-8')
+      .send(JSON.stringify(file, null, 1));
+  });
+  app.post('/api/import', { bodyLimit: IMPORT_BODY_LIMIT }, async (req): Promise<ImportResult> => {
+    if (typeof req.body !== 'object' || req.body === null) throw new HttpProblem(400, 'Bad Request', 'Send the export file’s JSON.');
+    const file = ExportFile.parse(req.body);
+    return write(ctx(req), (w) => importWorkspace(w, file));
   });
 
   /* ---------------------------------------------------------------- capture */

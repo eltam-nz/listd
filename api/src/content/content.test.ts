@@ -283,8 +283,9 @@ describe('bootstrap and change numbers', () => {
     expect(b.events.map((e) => e.title)).toEqual(['Soon']);
     expect(b).toMatchObject({ today: '2026-12-23', timezone: 'Pacific/Auckland' }); // 15 Dec + 8 days; 09:00 UTC is 22:00 in Auckland
     const maxSeq = Math.max(...b.groups.map((x) => x.seq), ...b.tasks.map((x) => x.seq), ...b.lists.map((x) => x.seq), ...b.events.map((x) => x.seq));
-    expect(b.cursor).toBe(maxSeq);
-    expect(recent.seq).toBeLessThan(b.cursor);
+    const cursorSeq = Number(b.cursor.split('.')[1]);
+    expect(cursorSeq).toBe(maxSeq);
+    expect(recent.seq).toBeLessThan(cursorSeq);
   });
 
   it('gives every write a new, increasing number; one write shares one', async () => {

@@ -3,12 +3,13 @@ import { run, UsageError } from './cli';
 import { ALICE, MIN, SECRET, api, cookieOf, login, makeApp, setupAlice } from './test/helpers';
 
 /** Runs a `listd …` command against the app's database, answering prompts from `answers`. */
-async function listd(db: Parameters<typeof run>[1]['db'], argv: string[], answers: string[] = []) {
+async function listd(db: Parameters<typeof run>[1]['db'], argv: string[], answers: string[] = [], dataDir = process.env.TMPDIR ?? '/tmp') {
   const lines: string[] = [];
   const log = vi.spyOn(console, 'log').mockImplementation((...a) => void lines.push(a.join(' ')));
   try {
     const code = await run(argv, {
       db,
+      dataDir,
       secret: SECRET,
       defaultTimezone: 'Pacific/Auckland',
       ask: async () => {

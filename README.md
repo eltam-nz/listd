@@ -2,11 +2,12 @@
 
 To-do list, project manager and task manager, built for low-friction personal organisation.
 
-**Status:** the app keeps your data on the server, with sign-in. The backend is being
-built in milestones: **B1** (project structure, API container, `/api` proxy), **B2**
-(accounts and sign-in), **B3** (the API for groups, tasks, lists, events and quick-add)
-and **B4** (the app switched to the server, sign-in and setup screens, Settings, import
-of prototype data) are done. B5 adds sync between devices, search, export and backups.
+**Status:** the app keeps your data on the server, with sign-in, and your devices stay
+in step. The backend is built in milestones: **B1** (project structure, API container,
+`/api` proxy), **B2** (accounts and sign-in), **B3** (the API for groups, tasks, lists,
+events and quick-add), **B4** (the app switched to the server, sign-in and setup screens,
+Settings, import of prototype data) and **B5** (sync between devices, full-text search,
+export and import, nightly backups) are done. B6 is hardening for daily use.
 See [docs/PLAN.md](docs/PLAN.md) and [docs/BACKEND.md](docs/BACKEND.md).
 
 ## Run it
@@ -60,8 +61,15 @@ unattended setup (remove `LISTD_ADMIN_PIN` afterwards).
   the app, and anything waiting is saved after you sign in again.
 - **Not saved: …** in red means the server refused a change; the screen goes back to
   what the server has.
-- **☰ ▸ Settings:** name and email, change PIN, signed-in devices (sign one out), and
-  the timezone.
+- **Other devices:** a change made on your phone shows on the computer as soon as you
+  switch back to listd there, and within about a minute if it stays open in front.
+- **Search** (the magnifier at the top of the sidebar, or `Ctrl K`): titles, notes, list items and event locations, including
+  completed tasks and past events. Words match from their start, in any order
+  (`mil oat` finds "oat milk").
+- **☰ ▸ Settings:** name and email, change PIN, signed-in devices (sign one out), the
+  timezone, and **Your data**: **Export** downloads everything as a JSON file;
+  **Import a file…** adds what's in an export and isn't here yet (nothing is changed or
+  deleted, so importing the same file twice is harmless).
 - **Prototype data:** if this browser was used with the earlier prototype, Home offers
   to **Import** it (also in ☰). Groups with the same name are reused.
 
@@ -85,6 +93,33 @@ the host: `docker compose exec api listd …`.
 | `listd reset-pin <username>` | New PIN (asked twice), unlocks, signs out all devices |
 | `listd sessions <username> [--revoke-all]` | Lists signed-in devices, or signs them all out |
 | `listd create-user` | Creates an account (asks for username, email, PIN) |
+| `listd backup` | Backs up the database now |
+| `listd backups` | Lists the backups |
+| `listd restore <backup>` | Restores a backup (offers to restart the API to finish) |
+| `listd restore --cancel` | Cancels a restore that hasn't happened yet |
+
+### Backups
+
+Every night at 03:30 (`LISTD_BACKUP_TIME`, in `LISTD_DEFAULT_TZ`) the API copies the
+database to `/data/backups/listd-YYYY-MM-DD.sqlite`, inside the `listd-data` volume, and
+keeps the last 14 (`LISTD_BACKUP_KEEP`; `0` turns this off). If the server was off at
+03:30 it makes the copy shortly after starting.
+
+To restore one, open the api container's console and run:
+
+```bash
+listd backups
+```
+
+```bash
+listd restore listd-2026-12-14.sqlite
+```
+
+Answer `y` to restart the API. It saves the current data as a
+`…-before-restore.sqlite` backup first, so a restore can be undone the same way. Open
+apps reload by themselves. The `listd-data` volume holds both the database and its
+backups, so for protection against losing the disk, copy `/data/backups` elsewhere too,
+or keep an Export file.
 
 ### Portainer
 
@@ -92,7 +127,8 @@ Stacks ▸ Add stack ▸ Repository, branch `working`, compose path `docker-comp
 To update, use **Pull and redeploy** with **Re-pull image and redeploy** turned on.
 
 Add `LISTD_SECRET` under **Environment variables** before deploying. The other
-optional settings (`LISTD_ADMIN_*`, `LISTD_SESSION_DAYS`, `LISTD_DEFAULT_TZ`) are listed
+optional settings (`LISTD_ADMIN_*`, `LISTD_SESSION_DAYS`, `LISTD_DEFAULT_TZ`,
+`LISTD_BACKUP_KEEP`, `LISTD_BACKUP_TIME`) are listed
 in [docs/BACKEND.md](docs/BACKEND.md#configuration).
 
 ## Develop

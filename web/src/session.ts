@@ -1,12 +1,14 @@
 /**
  * Start-up and sign-in. Decides which screen to show (setup, sign in, a server problem,
- * or the app), loads the data, and keeps it fresh when the tab comes back.
+ * or the app), loads the data, and keeps it in step with other devices: /api/sync runs
+ * when the tab comes back or regains focus, when the browser comes back online, and
+ * every minute while the tab is visible.
  */
 import { create } from 'zustand';
-import type { BootstrapDto } from '@listd/shared/api';
+import type { BootstrapDto, SyncDto } from '@listd/shared/api';
 import { api, ApiError, browserTimezone, getHealth, isTransient, type Health, type Me, type Problem } from './api';
 import { configureOutbox, outbox, useOutbox } from './outbox';
-import { setReload, useData } from './store';
+import { setReload, setSyncNow, useData } from './store';
 import { useUI } from './ui';
 
 export type Status = 'loading' | 'unreachable' | 'needs-config' | 'setup' | 'signin' | 'ready';
@@ -22,12 +24,17 @@ interface SessionState {
 export const useSession = create<SessionState>()(() => ({ status: 'loading', me: null, health: null, reauth: false }));
 const set = useSession.setState;
 
-let lastLoad = 0;
+/** Where /api/sync carries on from; null until the first load. */
+let cursor: string | null = null;
+/** When the data was last loaded or a sync was last tried. */
+let lastSync = 0;
+export const SYNC_EVERY_MS = 60_000;
 
 async function loadData() {
   const b = await api.get<BootstrapDto>('/api/bootstrap');
   useData.getState().load(b);
-  lastLoad = Date.now();
+  cursor = b.cursor;
+  lastSync = Date.now();
 }
 
 async function enter(me: Me) {
@@ -63,6 +70,7 @@ export async function signIn(username: string, pin: string): Promise<Problem | n
       // same person, same data: send what was waiting and carry on
       set({ status: 'ready', me, reauth: false });
       outbox.resume();
+      void sync();
       return null;
     }
     outbox.clear();
@@ -98,6 +106,7 @@ export async function signOut() {
   await Promise.race([outbox.idle(), new Promise((r) => setTimeout(r, 3000))]);
   await api.post('/api/auth/logout').catch(() => {});
   outbox.clear();
+  cursor = null;
   useData.setState({ loaded: false, groups: [], tasks: [], lists: [], events: [] });
   set({ status: 'signin', me: null, reauth: false });
   location.hash = '#/';
@@ -121,6 +130,49 @@ export function refresh(): Promise<void> {
   return refreshing;
 }
 
+let syncing: Promise<void> | null = null;
+let syncAgain = false;
+
+/**
+ * Fetches what changed on the server and applies it. It waits until nothing is waiting
+ * in the outbox, and if a change is made while the request is out, it throws the answer
+ * away and asks again once that change is sent, so it never overwrites local edits.
+ */
+export function sync(): Promise<void> {
+  if (useSession.getState().status !== 'ready' || !cursor) return Promise.resolve();
+  if (syncing) {
+    syncAgain = true;
+    return syncing;
+  }
+  syncing = (async () => {
+    try {
+      await outbox.idle();
+      const since = cursor;
+      if (!since) return;
+      lastSync = Date.now(); // counts attempts, so an offline tab doesn't ask every 5 s
+      const changes = await api.get<SyncDto>(`/api/sync?since=${encodeURIComponent(since)}`);
+      if (cursor !== since) return; // reloaded meanwhile
+      if (changes.reset) return void (await refresh());
+      if (outbox.pending) {
+        syncAgain = true;
+        return;
+      }
+      useData.getState().applySync(changes);
+      cursor = changes.cursor;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) set({ reauth: true });
+      // offline: keep what we have and try again on the next trigger
+    } finally {
+      syncing = null;
+      if (syncAgain) {
+        syncAgain = false;
+        void sync();
+      }
+    }
+  })();
+  return syncing;
+}
+
 export function updateMe(me: Me) {
   set({ me });
 }
@@ -128,6 +180,7 @@ export function updateMe(me: Me) {
 /* ------------------------------------------------------------------ wiring */
 
 setReload(() => void refresh());
+setSyncNow(() => void sync());
 
 configureOutbox({
   onRejected: (_op, err) => {
@@ -143,10 +196,17 @@ if (typeof window !== 'undefined') {
   useOutbox.subscribe((o) => (document.documentElement.dataset.sync = o.state));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') outbox.flush();
-    // another device may have changed things (live sync arrives in B5)
-    else if (useSession.getState().status === 'ready' && Date.now() - lastLoad > 30_000) void refresh();
+    else void sync(); // another device may have changed things
   });
-  window.addEventListener('online', () => outbox.retry());
+  // switching back to a window that stayed visible (two windows side by side)
+  window.addEventListener('focus', () => Date.now() - lastSync > 5_000 && void sync());
+  window.addEventListener('online', () => {
+    outbox.retry();
+    void sync();
+  });
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && Date.now() - lastSync >= SYNC_EVERY_MS - 1000) void sync();
+  }, 5_000);
   window.addEventListener('beforeunload', (e) => {
     if (!outbox.pending) return;
     outbox.flush();

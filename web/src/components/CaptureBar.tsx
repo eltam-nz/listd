@@ -222,6 +222,9 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
             role="tab"
             aria-selected={m === mode}
             className={`mode-btn mode-btn--${m} ${m === mode ? 'active' : ''}`}
+            // keep the focus in the input: a blur would close the list dropdown and, in the
+            // bottom sheet, move these buttons before the tap lands
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               setMode(m);
               inputRef.current?.focus();

@@ -2,11 +2,13 @@
  * `listd`: admin commands, run inside the api container
  * (Portainer: Containers › listd-api › Console › Connect, or `docker exec -it <api> listd …`).
  */
+import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
 import { desc, eq } from 'drizzle-orm';
 import { PIN_PROBLEM_TEXT, pinProblem } from '@listd/shared/pin';
 import { countUsers, createAccount, findUserByUsername, setPin } from './auth/accounts';
+import { cancelRestore, listBackups, manualBackupName, stageRestore, writeBackup } from './backup';
 import { guardStatus, lockedUsernames, unlock } from './auth/guard';
 import { listSessions, revokeAllSessions } from './auth/sessions';
 import { loadConfig } from './config';
@@ -22,6 +24,10 @@ const HELP = `listd admin commands
   listd sessions <username> [--revoke-all]
                                        list sessions, or sign them all out
   listd create-user                    create an account (prompts)
+  listd backup                         back up the database now (into /data/backups)
+  listd backups                        list the backups
+  listd restore <backup>               restore a backup (asks to restart the API to finish)
+  listd restore --cancel               cancel a restore that hasn't happened yet
   listd help
 `;
 
@@ -79,9 +85,22 @@ const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleStr
 
 export { UsageError };
 
+/** Restarts the API by stopping it; Docker's restart policy starts it again. false if this isn't the API's container. */
+function restartApi(): boolean {
+  try {
+    if (!readFileSync('/proc/1/cmdline', 'utf8').includes('main.js')) return false;
+    process.kill(1, 'SIGTERM');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+
 export async function run(
   argv: string[],
-  deps: { db: DB; secret?: string; defaultTimezone: string; ask?: Ask },
+  deps: { db: DB; dataDir: string; secret?: string; defaultTimezone: string; ask?: Ask; restart?: () => boolean },
 ): Promise<number> {
   const [cmd, arg, ...rest] = argv;
   const { db } = deps;
@@ -165,6 +184,51 @@ export async function run(
       return 0;
     }
 
+    case 'backup': {
+      const path = await writeBackup(db.$client, deps.dataDir, manualBackupName(deps.defaultTimezone));
+      console.log(`Backed up to ${path}`);
+      return 0;
+    }
+
+    case 'backups': {
+      const files = await listBackups(deps.dataDir);
+      if (!files.length) console.log('No backups yet. The first nightly one is made at LISTD_BACKUP_TIME (03:30 unless set).');
+      // in LISTD_DEFAULT_TZ, like the dates in the names
+      const when = (d: Date) => {
+        try {
+          return d.toLocaleString('en-GB', { timeZone: deps.defaultTimezone, dateStyle: 'medium', timeStyle: 'short' });
+        } catch {
+          return d.toISOString();
+        }
+      };
+      for (const f of files) console.log(`${f.name.padEnd(44)} ${size(f.bytes).padStart(9)}   ${when(f.modified)}`);
+      return 0;
+    }
+
+    case 'restore': {
+      if (arg === '--cancel') {
+        console.log((await cancelRestore(deps.dataDir)) ? 'Restore cancelled.' : 'No restore was waiting.');
+        return 0;
+      }
+      if (!arg) throw new UsageError('Give the name of a backup (see listd backups).');
+      const file = await stageRestore(deps.dataDir, arg).catch((err: Error) => {
+        throw new UsageError(err.message);
+      });
+      console.log(`Ready to restore ${file}.`);
+      console.log('It happens when the API restarts. The current data is backed up first, and signed-in devices reload.');
+      const answer = await ask('Restart the API now? [y/N] ');
+      if (/^y(es)?$/i.test(answer)) {
+        if ((deps.restart ?? restartApi)()) {
+          console.log('Restarting. This console will close; open the app again in a few seconds.');
+          return 0;
+        }
+        console.log('Couldn’t restart from here.');
+      }
+      console.log('To finish, restart the api container (Portainer: Containers ▸ the api container ▸ Restart).');
+      console.log('To cancel instead: listd restore --cancel');
+      return 0;
+    }
+
     case undefined:
     case 'help':
     case '--help':
@@ -183,7 +247,7 @@ const isMain = process.argv[1] && import.meta.url === new URL(`file://${process.
 if (isMain) {
   const config = loadConfig();
   const db = openDb(dbFile(config.LISTD_DATA_DIR));
-  run(process.argv.slice(2), { db, secret: config.LISTD_SECRET, defaultTimezone: config.LISTD_DEFAULT_TZ })
+  run(process.argv.slice(2), { db, dataDir: config.LISTD_DATA_DIR, secret: config.LISTD_SECRET, defaultTimezone: config.LISTD_DEFAULT_TZ })
     .then((code) => process.exit(code))
     .catch((err) => {
       if (err instanceof UsageError) console.error(`${err.message}\n\n${HELP}`);

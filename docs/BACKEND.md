@@ -1,6 +1,6 @@
 # listd — backend plan (phase 2)
 
-Status: **B4 done**: the web app runs on the API, with sign-in and setup screens, optimistic saving with an outbox, error toasts, Settings and import of prototype data. B5 onwards are still a plan.
+Status: **B5 done**: devices stay in step through `/api/sync`; full-text search on FTS5; JSON export and import; nightly backups with a console restore. B6 (hardening) is still a plan.
 
 ## Goals and constraints
 
@@ -103,7 +103,9 @@ list_items   (id, workspace_id, list_id, text, done, sort_key,
 events       (id, workspace_id, group_id NULL, title, date, start_time NULL, end_time NULL,
               location NULL, notes NULL, created_by, created_at, updated_at, deleted_at NULL, seq)
 
-search       FTS5(kind, id UNINDEXED, workspace_id UNINDEXED, text)  -- kept in step by triggers
+meta         (key PRIMARY KEY, value)            -- sync_epoch: identifies this copy of the data
+search_docs  (id INTEGER PRIMARY KEY, kind, ref_id, workspace_id, parent_id, title, body)
+search_fts   FTS5(title, body; content = search_docs)  -- both kept in step by triggers
 ```
 
 Notes:
@@ -187,6 +189,10 @@ container's timezone (UTC unless you set `TZ`).
 | `listd reset-pin <username>` | Prompts for a new PIN twice (same rules as the app), clears any lock, signs out all sessions |
 | `listd sessions <username> [--revoke-all]` | Lists sessions, or signs them all out |
 | `listd create-user` | Prompts for username, email and PIN (first-run alternative; later, a way to add accounts) |
+| `listd backup` | Backs up the database now, to `/data/backups/listd-<date>-<time>-manual.sqlite` |
+| `listd backups` | Lists the backups, newest first |
+| `listd restore <backup>` | Stages a restore and offers to restart the API, which applies it (see Backups) |
+| `listd restore --cancel` | Cancels a staged restore |
 
 A forgotten PIN is handled with `reset-pin`; there is no email reset.
 
@@ -259,9 +265,9 @@ validates with exactly what the web client sends. Conventions:
 | POST/PATCH/DELETE | `/api/lists/:id/items[/:itemId]` | POST takes `{ items: [...] }` and returns `{ added }`. `POST /api/lists/:id/clear-done` returns `{ cleared: [ids] }` |
 | GET/POST/PATCH/DELETE | `/api/events[/:id]` | `GET ?from=&to=` (inclusive; default from 30 days ago). An end before the start means past midnight |
 | POST | `/api/{groups,tasks,lists,items,events}/:id/restore` | Undo a delete within 30 days (410 after). Restoring a group brings back its subgroups and the contents that moved to the Inbox, unless they were moved since. A task, list or event whose group is gone comes back to the Inbox. An item needs its list back first (409) |
-| GET | `/api/sync?since=<seq>` | Changed rows and tombstones since the cursor |
-| GET | `/api/search?q=` | FTS5, results grouped by kind |
-| GET | `/api/export` · POST `/api/import` | Full JSON export and import |
+| GET | `/api/sync?since=<cursor>` | What changed since the cursor (see Sync) |
+| GET | `/api/search?q=` | Full-text search, results by kind (see Search) |
+| GET | `/api/export` · POST `/api/import` | JSON export of everything, and import of such a file (see Export and import) |
 
 PATCH bodies are partial and validated by the shared zod schemas. A list item change
 also bumps its list's `updated_at`, which keeps the List-mode dropdown's "most recently
@@ -302,8 +308,14 @@ returns `open: true` and the client navigates to it. If anything fails (no title
   the same transaction, and stores it in the row's `seq`; all rows touched by one
   request share that value. A delete is an update that sets `deleted_at`. Editing a
   list item also gives its list the new `seq` and `updated_at`.
-- `GET /api/sync?since=N` returns every row with `seq > N`, tombstones included, plus
-  the new cursor. This is cheap with the `(workspace_id, seq)` indexes.
+- `GET /api/sync?since=<cursor>` returns what changed after the cursor: changed rows
+  that are live, and the ids of deleted ones. A list is sent whole, with all its live
+  items, whenever it or any item changed (item changes stamp the list), so items need no
+  rows of their own. The cursor is `<epoch>.<seq>`: the epoch identifies this copy of the
+  database (`meta.sync_epoch`) and every backup gets a new one, so after a restore a
+  cursor from before answers `reset: true` and the client reloads from
+  `/api/bootstrap`. A cursor ahead of the server, an unreadable one, or more than 2,000
+  changed rows also answer `reset`.
 - **Client (B4):** the Zustand store keeps its action API; `persist(localStorage)` is
   gone.
   1. After sign-in the store loads `/api/bootstrap`. Completed tasks older than 7 days
@@ -322,13 +334,16 @@ returns `open: true` and the client navigates to it. If anything fails (no title
   6. **Rejected** (any other error): the operation and later ones for the same row are
      dropped, an error toast shows the server's message, and the store reloads from
      the server. A 404 on a delete counts as done.
-  7. The store reloads from `/api/bootstrap` when the tab regains focus after 30 s
-     away (B5 replaces this with `/api/sync`), and the page warns before closing while
-     changes are still waiting.
+  7. The page warns before closing while changes are still waiting.
   8. Undo uses the server: deleting shows **Undo**, which calls `/restore`; undoing a
      quick-add deletes what it created, including new groups.
-- **B5:** call `/api/sync` when the tab regains focus or comes back online, and every
-  60 s while visible. Two devices converge within a minute.
+- **Sync (B5):** `/api/sync` runs when the tab comes back to the front or the window
+  regains focus, when the browser comes back online, after an Undo, and every 60 s while
+  the tab is visible. Another device's change shows within about a minute, at once on
+  switching to the app. A sync waits until the outbox is empty and is thrown away (and
+  asked again) if a change is made while it is out, so it never overwrites a local edit;
+  the server's copy of our own changes comes back with it. Older completed tasks paged
+  in, and rows opened from search, stay in the store.
 - **Conflicts:** last write wins per row, in server order. List items are separate rows,
   so two people ticking different groceries never conflict.
 - **Phase 3:** an IndexedDB queue of pending mutations, replayed in order when back
@@ -340,8 +355,47 @@ returns `open: true` and the client navigates to it. If anything fails (no title
   same name and parent, then tasks, lists with items, and events. A third-level group
   folds into the subgroup above it. The plan keeps its ids, so an import interrupted by
   a network failure can be retried without duplicates. When it finishes, the data moves
-  to `listd-proto-v1-imported` so the offer doesn't come back. `/api/import` (B5) is
-  for listd's own export files.
+  to `listd-proto-v1-imported` so the offer doesn't come back. `/api/import` is for
+  listd's own export files (below).
+
+## Search
+
+`GET /api/search?q=` searches group names, task titles and notes, list titles and
+items, and event titles, locations and notes, deleted rows excluded. Each typed word
+matches words that start with it, all words must match, in any order, ignoring case and
+accents (FTS5, `unicode61 remove_diacritics 2` with prefix indexes). Titles weigh five
+times as much as notes. Results come by kind, best first, at most 20 of each; open
+tasks before done ones. When notes, a location or an item matched rather than the
+title, `match` holds an excerpt with the words marked (`\u0002…\u0003`).
+
+Triggers on the content tables keep `search_docs` in step (only when the searchable
+columns or `deleted_at` change), and `search_fts` indexes it as external content keyed
+by its INTEGER PRIMARY KEY, so the index survives `VACUUM`. Migration 0002 fills it from
+existing rows.
+
+In the app (Ctrl K), results from what's loaded show at once (title contains the text);
+the server's results replace and extend them as you type (150 ms pause), with the
+matching excerpt under the title. Opening an older completed task or a past event from
+search loads it into the store.
+
+## Export and import
+
+**Settings ▸ Your data ▸ Export** downloads `listd-export-<date>.json`
+(`GET /api/export`): every group, task (with when it was done), list with its items, and
+event that isn't deleted, with ids and creation times. **Import a file…** posts one back
+(`POST /api/import`, up to 50 MB), in one transaction:
+
+- a row whose id is already here is left as it is, so importing your own export changes
+  nothing;
+- a group with the same name and parent as one here is reused;
+- a row that was deleted here comes back as it is in the file (its old copy goes for good);
+- an id used in another workspace is replaced by one derived from it (always the same
+  stand-in), so a second import of the same file adds nothing;
+- a group nested below a subgroup folds into the subgroup;
+- one invalid row (say a time without a date) and nothing is imported; the error names it.
+
+The reply counts what was added and what was already here. Nothing is ever changed or
+deleted by an import, so it is safe to try. An export from a newer listd is refused.
 
 ## Deployment
 
@@ -385,12 +439,33 @@ Other details:
   the IP in `login_events`.
 - The API runs migrations at startup in one transaction and refuses to start if they
   fail. It runs as a non-root user; the image is about 270 MB on disk, most of it the Node base image.
-- **Backups:** each night the API writes `/data/backups/listd-YYYY-MM-DD.sqlite` using
-  SQLite's online backup API. That copy is consistent even while the app is in use,
-  and the last `LISTD_BACKUP_KEEP` copies are kept (default 14). Restoring means
-  stopping the stack, copying a backup to `/data/listd.sqlite` and starting it again.
-  The JSON export is the portable option. Backups hold hashed PINs, which are useless
-  without `LISTD_SECRET`; keep that secret somewhere other than the backups.
+- **Backups:** see below.
+
+### Backups
+
+Each night, at `LISTD_BACKUP_TIME` (03:30) in `LISTD_DEFAULT_TZ`, the API writes
+`/data/backups/listd-YYYY-MM-DD.sqlite` with SQLite's online backup API, so the copy is
+consistent while the app is in use. It is a single file (no `-wal`), written under a
+temporary name and then renamed, and it gets a new sync epoch. A server that was off at
+backup time makes the day's copy within a minute of starting. The newest
+`LISTD_BACKUP_KEEP` nightly copies are kept (14; `0` turns them off). `listd backup` makes
+an extra copy at any time; those, and the copies taken before a restore, are never
+deleted automatically.
+
+**Restoring:** in the api container's console, `listd backups` lists the copies and
+`listd restore <name>` checks the file and stages it, then offers to restart the API
+(it stops; Docker's `restart: unless-stopped` starts it again). On start, before opening
+the database, the API saves the current data as `listd-<date>-<time>-before-restore.sqlite`,
+copies the backup next to the live file and swaps it in with one rename, and logs
+`RESTORED …`. If the file is unusable it logs `RESTORE FAILED …`, leaves the data as it
+was and doesn't retry. Migrations then bring an older backup up to date. Open apps
+notice the new epoch on their next sync and reload; a device whose session didn't exist
+yet when the backup was taken signs in again, and changes it was holding are sent after.
+A backup copied in by hand (stack stopped, file copied to `/data/listd.sqlite`) works the
+same way, because backups carry their own epoch.
+
+Backups hold hashed PINs, which are useless without `LISTD_SECRET`; keep that secret
+somewhere other than the backups. The JSON export is the portable option.
 
 ### Configuration
 
@@ -402,6 +477,7 @@ Other details:
 | `LISTD_ADMIN_USERNAME` / `LISTD_ADMIN_EMAIL` / `LISTD_ADMIN_PIN` | unset | Unattended first-run account |
 | `LISTD_SESSION_DAYS` | `90` | Session lifetime |
 | `LISTD_BACKUP_KEEP` | `14` | Nightly backups to keep (`0` turns them off) |
+| `LISTD_BACKUP_TIME` | `03:30` | When the nightly backup runs, in `LISTD_DEFAULT_TZ` (HH:mm) |
 | `LISTD_DEFAULT_TZ` | `Pacific/Auckland` | Fallback when the browser doesn't report a timezone |
 | `LOG_LEVEL` | `info` | pino log level |
 
@@ -432,7 +508,7 @@ Other details:
 | B2 ✅ | Schema and migrations; first-run setup with setup code; username + PIN login with the 5 + 1 lockout; `listd` admin CLI; scope guard; isolation tests | Can set up, log in, get locked and unlock from the console; auth and isolation suites pass |
 | B3 ✅ | CRUD for groups, tasks, lists and items, events; `/api/bootstrap`; `/api/capture`; restore | API tests pass, including capture parity |
 | B4 ✅ | Front end on the API: login and setup screens, optimistic store, error toasts, import of prototype data | The prototype's workflows all work against the server, on desktop and mobile |
-| B5 | `/api/sync` with focus, online and interval polling; search on FTS5; export and import; nightly backups | Two devices converge; a backup restores cleanly |
+| B5 ✅ | `/api/sync` with focus, online and interval polling; search on FTS5; export and import; nightly backups | Two devices converge; a backup restores cleanly |
 | B6 | Hardening: security headers, non-root images, Settings ▸ Sessions, README notes for Portainer, the admin console commands and both tunnel options | Running on your Portainer stack through your existing tunnel, in daily use |
 
 ## Decisions

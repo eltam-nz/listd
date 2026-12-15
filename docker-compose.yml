@@ -32,6 +32,9 @@ services:
       LISTD_SESSION_DAYS: ${LISTD_SESSION_DAYS:-90}
       # Fallback when a browser doesn't report its timezone
       LISTD_DEFAULT_TZ: ${LISTD_DEFAULT_TZ:-Pacific/Auckland}
+      # Nightly backups into the data volume (/data/backups): how many to keep (0 = off), and when
+      LISTD_BACKUP_KEEP: ${LISTD_BACKUP_KEEP:-14}
+      LISTD_BACKUP_TIME: ${LISTD_BACKUP_TIME:-03:30}
     volumes:
       - listd-data:/data
     restart: unless-stopped

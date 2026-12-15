@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
-import { CalendarDays, CheckSquare, Folder, ListChecks, Search as SearchIcon, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo } from 'react';
+import { CalendarDays, CheckSquare, Trash2, X } from 'lucide-react';
 import { CaptureBar } from './CaptureBar';
 import { groupRefs, useData } from '../store';
 import { toastDeleted } from '../feedback';
-import { go, useUI } from '../ui';
+import { useUI } from '../ui';
 import { plusDays, relDay } from '../lib/dates';
 import { nextMonday } from 'date-fns';
 import { iso } from '../lib/dates';
@@ -162,77 +162,6 @@ function EventDetail({ id, close }: { id: ID; close: () => void }) {
       >
         <Trash2 size={15} /> Delete event
       </button>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ search */
-
-export function SearchOverlay() {
-  const open = useUI((s) => s.search);
-  const setSearch = useUI((s) => s.setSearch);
-  const openDetail = useUI((s) => s.openDetail);
-  const { tasks, lists, events, groups } = useData();
-  const [q, setQ] = useState('');
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setSearch(true);
-      }
-      if (e.key === 'Escape') setSearch(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [setSearch]);
-
-  const results = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    if (!s) return [];
-    const hit = (x: string) => x.toLowerCase().includes(s);
-    return [
-      ...groups.filter((g) => hit(g.name)).map((g) => ({ key: g.id, icon: Folder, label: g.name, sub: 'Group', act: () => go({ name: 'group', id: g.id }) })),
-      ...lists
-        .filter((l) => hit(l.title) || l.items.some((i) => hit(i.text)))
-        .map((l) => ({ key: l.id, icon: ListChecks, label: l.title, sub: 'List', act: () => go({ name: 'list', id: l.id }) })),
-      ...tasks
-        .filter((t) => hit(t.title))
-        .map((t) => ({ key: t.id, icon: CheckSquare, label: t.title, sub: t.done ? 'Task · done' : t.due ? `Task · ${relDay(t.due)}` : 'Task', act: () => openDetail({ kind: 'task', id: t.id }) })),
-      ...events
-        .filter((e) => hit(e.title))
-        .map((e) => ({ key: e.id, icon: CalendarDays, label: e.title, sub: `Event · ${relDay(e.date)}`, act: () => openDetail({ kind: 'event', id: e.id }) })),
-    ].slice(0, 30);
-  }, [q, tasks, lists, events, groups, openDetail]);
-
-  if (!open) return null;
-  const close = () => (setSearch(false), setQ(''));
-  return (
-    <div className="overlay overlay--top" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="sheet search">
-        <div className="search__bar">
-          <SearchIcon size={18} />
-          <input
-            autoFocus
-            placeholder="Search tasks, lists, events, groups"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && results[0]) (results[0].act(), close());
-            }}
-          />
-        </div>
-        <div className="search__results">
-          {results.map((r) => (
-            <button key={r.key} className="search__hit" onClick={() => (r.act(), close())}>
-              <r.icon size={16} />
-              <span>{r.label}</span>
-              <span className="muted small">{r.sub}</span>
-            </button>
-          ))}
-          {q && !results.length && <div className="empty">Nothing matches “{q}”.</div>}
-        </div>
-      </div>
     </div>
   );
 }

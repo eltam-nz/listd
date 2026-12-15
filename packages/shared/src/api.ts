@@ -201,8 +201,8 @@ export interface BootstrapDto {
   lists: ListDto[];
   /** Events from 30 days ago onwards. */
   events: EventDto[];
-  /** Pass to /api/sync as `since`. */
-  cursor: number;
+  /** Pass to /api/sync as `since`. Opaque. */
+  cursor: string;
   /** In the user's timezone. */
   today: string;
   timezone: string;
@@ -235,3 +235,114 @@ export interface CaptureResponse {
 }
 
 export type ContentType = 'groups' | 'tasks' | 'lists' | 'items' | 'events';
+
+/* ------------------------------------------------------------------ sync */
+
+export interface SyncDto {
+  /** Pass as `since` next time. */
+  cursor: string;
+  /**
+   * true when the cursor can't be used (it came from another copy of the database, for
+   * example before a restore, or too much has changed): reload from /api/bootstrap.
+   * Everything else is empty then.
+   */
+  reset: boolean;
+  /** Rows created or changed since the cursor, live ones only. */
+  groups: GroupDto[];
+  tasks: TaskDto[];
+  /** A list comes whole, with all its items, whenever it or any of its items changed. */
+  lists: ListDto[];
+  events: EventDto[];
+  /** Ids deleted since the cursor. */
+  deleted: { groups: string[]; tasks: string[]; lists: string[]; events: string[] };
+}
+
+/* ------------------------------------------------------------------ search */
+
+/**
+ * Highlighted text: matched words are wrapped in these characters, which can't appear in
+ * titles or notes typed by people (control characters).
+ */
+export const MARK_START = '\u0002';
+export const MARK_END = '\u0003';
+
+export interface SearchDto {
+  q: string;
+  /** Each kind in best-match-first order. */
+  groups: GroupDto[];
+  /** `match`: a matching item (or null when the title matched). */
+  lists: { id: string; title: string; match: string | null }[];
+  /** `match`: an excerpt of the notes when they matched, else null. */
+  tasks: { task: TaskDto; match: string | null }[];
+  /** `match`: an excerpt of the location or notes when they matched, else null. */
+  events: { event: EventDto; match: string | null }[];
+}
+
+/* ------------------------------------------------------------------ export and import */
+
+export const EXPORT_FORMAT = 'listd-export';
+export const EXPORT_VERSION = 1;
+
+const Stamp = z.iso.datetime({ offset: true });
+const ExportGroup = z.object({
+  id: Id,
+  parentId: Id.nullable(),
+  name: GroupName,
+  icon: Icon.nullable().optional(),
+  color: Color,
+  sortKey: SortKey,
+  createdAt: Stamp.optional(),
+});
+const ExportTask = z.object({
+  id: Id,
+  groupId: Id.nullable(),
+  title: Title,
+  due: DateStr.nullable(),
+  dueTime: TimeStr.nullable(),
+  priority: Priority,
+  doneAt: Stamp.nullable(),
+  notes: Notes.nullable(),
+  sortKey: SortKey,
+  createdAt: Stamp.optional(),
+});
+const ExportItem = z.object({ id: Id, text: ItemText, done: z.boolean(), sortKey: SortKey });
+const ExportList = z.object({
+  id: Id,
+  groupId: Id.nullable(),
+  title: Title,
+  pinned: z.boolean(),
+  sortKey: SortKey,
+  createdAt: Stamp.optional(),
+  updatedAt: Stamp.optional(),
+  items: z.array(ExportItem).max(5000),
+});
+const ExportEvent = z.object({
+  id: Id,
+  groupId: Id.nullable(),
+  title: Title,
+  date: DateStr,
+  start: TimeStr.nullable(),
+  end: TimeStr.nullable(),
+  location: Location.nullable(),
+  notes: Notes.nullable(),
+  createdAt: Stamp.optional(),
+});
+
+/** A listd export file (GET /api/export), also what POST /api/import takes. */
+export const ExportFile = z.object({
+  format: z.literal(EXPORT_FORMAT, 'This isn’t a listd export file.'),
+  version: z.literal(EXPORT_VERSION, 'This export file is from a newer listd; update this server first.'),
+  exportedAt: Stamp,
+  groups: z.array(ExportGroup).max(5000),
+  tasks: z.array(ExportTask).max(100_000),
+  lists: z.array(ExportList).max(10_000),
+  events: z.array(ExportEvent).max(100_000),
+});
+export type ExportFile = z.infer<typeof ExportFile>;
+
+export interface ImportResult {
+  /** Rows created. */
+  added: { groups: number; tasks: number; lists: number; items: number; events: number };
+  /** Rows already here (same id), left as they are. Groups with the same name and parent are reused. */
+  existing: number;
+}

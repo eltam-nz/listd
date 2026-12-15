@@ -5,7 +5,7 @@
  * the row has changed again in the meantime.
  */
 import { create } from 'zustand';
-import type { BootstrapDto, CaptureResponse, EventDto, GroupDto, ListDto, ListItemDto, TaskDto, TaskPage } from '@listd/shared/api';
+import type { BootstrapDto, CaptureResponse, EventDto, GroupDto, ListDto, ListItemDto, SyncDto, TaskDto, TaskPage } from '@listd/shared/api';
 import { colorForNewGroup } from '@listd/shared/colors';
 import { uuidv7 } from '@listd/shared/ids';
 import type { GroupRef, ParseResult } from '@listd/shared/parser';
@@ -58,6 +58,14 @@ interface DataState {
   olderDone: string | null | undefined;
 
   load: (b: BootstrapDto) => void;
+  /**
+   * Applies what changed on the server since the last load or sync (other devices'
+   * edits, and the server's copy of ours). Call it only while nothing is waiting in the
+   * outbox, so no local change gets overwritten.
+   */
+  applySync: (s: SyncDto) => void;
+  /** Adds rows the store doesn't hold yet, e.g. an older completed task found by search. */
+  remember: (rows: { tasks?: TaskDto[]; events?: EventDto[] }) => void;
 
   ensureGroupPath: (path: string[]) => ID;
   addGroup: (name: string, parentId: ID | null, icon?: string) => ID;
@@ -87,13 +95,16 @@ interface DataState {
   capture: (r: ParseResult, input: CaptureInput) => Created | null;
   /** Remove whatever `capture` just created (toast Undo). */
   undoCapture: (c: Created) => void;
-  /** Undo a delete; the store reloads afterwards, since a group brings its contents back. */
+  /** Undo a delete; a sync follows, since a group brings its contents back. */
   restore: (type: Restorable, id: ID) => void;
 }
 
 /** Reload everything from the server once the outbox has drained. Set by session.ts. */
 let reload: () => void = () => {};
 export const setReload = (f: () => void) => (reload = f);
+/** Fetch what changed on the server, once the outbox has drained. Set by session.ts. */
+let syncNow: () => void = () => {};
+export const setSyncNow = (f: () => void) => (syncNow = f);
 
 /** List items created here that the server hasn't confirmed yet. */
 const unconfirmed = new Set<ID>();
@@ -189,6 +200,30 @@ export const useData = create<DataState>()((set, get) => {
         events: b.events.map(fromEvent),
         olderDone: undefined,
       }),
+
+    applySync: (c) =>
+      set((s) => {
+        const merge = <T extends { id: ID }>(rows: T[], changed: T[], deleted: ID[]) => {
+          if (!changed.length && !deleted.length) return rows;
+          const gone = new Set(deleted);
+          const byId = new Map(changed.map((r) => [r.id, r]));
+          const out = rows.filter((r) => !gone.has(r.id)).map((r) => byId.get(r.id) ?? r);
+          for (const r of changed) if (!rows.some((x) => x.id === r.id)) out.push(r);
+          return out;
+        };
+        return {
+          groups: merge(s.groups, c.groups.map(fromGroup), c.deleted.groups),
+          tasks: merge(s.tasks, c.tasks.map(fromTask), c.deleted.tasks),
+          lists: merge(s.lists, c.lists.map(fromList), c.deleted.lists),
+          events: merge(s.events, c.events.map(fromEvent), c.deleted.events),
+        };
+      }),
+
+    remember: ({ tasks = [], events = [] }) =>
+      set((s) => ({
+        tasks: [...s.tasks, ...tasks.filter((t) => !s.tasks.some((x) => x.id === t.id)).map(fromTask)],
+        events: [...s.events, ...events.filter((e) => !s.events.some((x) => x.id === e.id)).map(fromEvent)],
+      })),
 
     /* ------------------------------------------------------------ groups */
 
@@ -432,7 +467,8 @@ export const useData = create<DataState>()((set, get) => {
       for (const gid of [...(c.groupIds ?? [])].reverse()) if (get().groups.some((g) => g.id === gid)) st.deleteGroup(gid);
     },
     restore: (type, id) => {
-      outbox.push({ key: `restore:${type}:${id}`, method: 'POST', path: `/api/${type}/${id}/restore`, done: () => reload() });
+      // the restored row (and, for a group, what moves back into it) arrives by sync
+      outbox.push({ key: `restore:${type}:${id}`, method: 'POST', path: `/api/${type}/${id}/restore`, done: () => syncNow() });
     },
   };
 });
