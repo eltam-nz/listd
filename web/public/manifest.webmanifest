@@ -1,0 +1,9 @@
+{
+  "name": "listd",
+  "short_name": "listd",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1c1c21",
+  "theme_color": "#1c1c21",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

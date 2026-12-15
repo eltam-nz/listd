@@ -1,0 +1,28 @@
+# listd — UI prototype stage.
+#   docker compose up --build        -> http://localhost:8080
+# The api + db services are sketched (commented) for the next phase; see docs/PLAN.md.
+services:
+  web:
+    build: ./web
+    image: listd-web:dev
+    ports:
+      - "${LISTD_PORT:-8080}:80"
+    restart: unless-stopped
+
+  # api:
+  #   build: ./api
+  #   environment:
+  #     DATABASE_URL: postgres://listd:listd@db:5432/listd
+  #   depends_on: [db]
+  #
+  # db:
+  #   image: postgres:17-alpine
+  #   environment:
+  #     POSTGRES_USER: listd
+  #     POSTGRES_PASSWORD: listd
+  #     POSTGRES_DB: listd
+  #   volumes:
+  #     - listd-db:/var/lib/postgresql/data
+
+# volumes:
+#   listd-db:
