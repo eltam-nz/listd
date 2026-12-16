@@ -95,8 +95,9 @@ Both headers should be there. `https://listd.yourdomain/api/health` should retur
 
 ## 4. Updating
 
-When there is a new version on `working`: **Stacks ▸ listd ▸ Pull and redeploy**,
-with **Re-pull image and redeploy** on. The images are rebuilt; the data volume is
+When there is a new version on `working`: **Stacks ▸ listd ▸ Pull and redeploy**.
+Portainer fetches the repository and the images are rebuilt from it (they are never
+pulled from a registry, so **Re-pull image** can be on or off); the data volume is
 kept. Open apps pick up the new version on their next page load.
 
 Before an update that you're unsure about, take a backup in the api console with
@@ -131,6 +132,7 @@ Or download an Export from **☰ ▸ Settings ▸ Your data** now and then. Rest
 
 | What you see | Cause and fix |
 |--------------|---------------|
+| `pull access denied for listd-api` (or `listd-web`) | An older compose file named the images, so **Re-pull image** looked for them on Docker Hub. Pull and redeploy to get the current one; if that still fails, redeploy once with **Re-pull image** off |
 | A page saying `LISTD_SECRET` isn't set | Add it under the stack's environment variables and update the stack |
 | Cloudflare error 502 or 1033 | The tunnel can't reach listd. Option 1: check the IP and that port 8080 is open on the host. Option 2: check the URL is `listd-web:8080` and that `LISTD_TUNNEL_NETWORK` names cloudflared's network |
 | Blank page through the tunnel, fine on the LAN | A Cloudflare feature is injecting a script; see step 3 |

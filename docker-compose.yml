@@ -21,7 +21,8 @@ services:
     build:
       context: .
       dockerfile: web/Dockerfile
-    image: listd-web:dev
+    # built from this repository, never pulled from a registry
+    pull_policy: build
     <<: *hardening
     ports:
       # LISTD_PORT=127.0.0.1:8080 keeps it off the LAN (tunnel option 2 in docs/DEPLOY.md)
@@ -34,7 +35,7 @@ services:
     build:
       context: .
       dockerfile: api/Dockerfile
-    image: listd-api:dev
+    pull_policy: build
     # restart: unless-stopped is also how `listd restore` restarts it
     <<: *hardening
     environment:

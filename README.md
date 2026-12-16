@@ -132,7 +132,8 @@ or keep an Export file.
 
 Stacks ▸ Add stack ▸ Repository, reference `refs/heads/working`, compose path
 `docker-compose.yml`, with `LISTD_SECRET` under **Environment variables**. To update,
-use **Pull and redeploy** with **Re-pull image and redeploy** on.
+use **Pull and redeploy**. The images are always built from the repository, so the
+**Re-pull image** switch makes no difference.
 
 [docs/DEPLOY.md](docs/DEPLOY.md) has the full steps: both ways of connecting your
 existing cloudflared tunnel (through port 8080, or over a shared Docker network with
