@@ -406,7 +406,7 @@ stack doesn't include cloudflared.
 services:
   web:                       # nginx: SPA + /api reverse proxy
     build: { context: ., dockerfile: web/Dockerfile }
-    ports: ["${LISTD_PORT:-8080}:8080"]   # nginx runs unprivileged, so 8080 inside too
+    ports: ["${LISTD_PORT:-5478}:5478"]   # nginx runs unprivileged, so 5478 inside too
     depends_on: { api: { condition: service_healthy } }
   api:
     build: { context: ., dockerfile: api/Dockerfile }
@@ -424,12 +424,13 @@ volumes:
 **Connecting the tunnel.** In Cloudflare Zero Trust ▸ Networks ▸ Tunnels ▸ your
 tunnel ▸ Public hostnames, add for example `listd.yourdomain` with one of these services:
 
-1. **`http://<docker-host-LAN-IP>:8080`.** This works with any cloudflared setup and
-   needs no change to either stack. The default compose file does this.
-2. **`http://listd-web:8080` over a shared Docker network.** `docker-compose.tunnel.yml`
-   (added in Portainer as an "Additional path") puts the `web` service on the network
-   named by `LISTD_TUNNEL_NETWORK` with the alias `listd-web`. Traffic then stays inside
-   Docker, and `LISTD_PORT=127.0.0.1:8080` keeps listd off the LAN.
+1. **`http://listd-web:5478` over the shared Docker network.** `docker-compose.shared-tunnel.yml`
+   (added in Portainer as an "Additional path") puts the `web` service on the external
+   network `${TUNNEL_NETWORK:-proxy}`, where cloudflared runs, with the alias `listd-web`.
+   Traffic stays inside Docker, the API stays off that network, and
+   `LISTD_PORT=127.0.0.1:5478` keeps listd off the LAN.
+2. **`http://<docker-host-LAN-IP>:5478`.** This works with any cloudflared setup and
+   needs no change to either stack.
 
 Step-by-step instructions, the Cloudflare settings and troubleshooting are in
 [DEPLOY.md](DEPLOY.md).
@@ -498,8 +499,8 @@ somewhere other than the backups. The JSON export is the portable option.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `LISTD_SECRET` | **required** | Server secret used to hash PINs and keep sessions (`openssl rand -hex 32`, at least 32 characters). Changing it invalidates every PIN. Without it the API runs in `needs-config` mode |
-| `LISTD_PORT` | `8080` | Host port for the web container (LAN access and option 1 of the tunnel); `127.0.0.1:8080` keeps it off the LAN |
-| `LISTD_TUNNEL_NETWORK` | unset | Only with `docker-compose.tunnel.yml`: the cloudflared stack's Docker network |
+| `LISTD_PORT` | `5478` | Host port for the web container (LAN access and option 2 of the tunnel); `127.0.0.1:5478` keeps it off the LAN |
+| `TUNNEL_NETWORK` | `proxy` | Only with `docker-compose.shared-tunnel.yml`: the Docker network cloudflared is on |
 | `LISTD_DATA_DIR` | `/data` | SQLite file and backups |
 | `LISTD_ADMIN_USERNAME` / `LISTD_ADMIN_EMAIL` / `LISTD_ADMIN_PIN` | unset | Unattended first-run account |
 | `LISTD_SESSION_DAYS` | `90` | Session lifetime |
@@ -551,4 +552,4 @@ somewhere other than the backups. The JSON export is the portable option.
 
 ## Open questions
 
-None blocking. Pick the tunnel connection option when deploying ([DEPLOY.md](DEPLOY.md)); option 1 works with no changes.
+None blocking. Pick the tunnel connection option when deploying ([DEPLOY.md](DEPLOY.md)).

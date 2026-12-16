@@ -15,7 +15,7 @@ In Portainer: **Stacks ▸ Add stack**.
 | Repository URL | `https://github.com/eltam-nz/listd` |
 | Repository reference | `refs/heads/working` |
 | Compose path | `docker-compose.yml` |
-| Additional paths | Leave empty for tunnel option 1. For option 2, add `docker-compose.tunnel.yml` (see step 3) |
+| Additional paths | `docker-compose.shared-tunnel.yml` for a cloudflared container on a shared Docker network (option 1 in step 2); leave empty for option 2 |
 | Authentication | On if the repository is private: your GitHub username and a personal access token with read access to it |
 
 Under **Environment variables**, add:
@@ -24,8 +24,8 @@ Under **Environment variables**, add:
 |----------|-------|
 | `LISTD_SECRET` | **Required.** The output of `openssl rand -hex 32`. Store a copy somewhere other than the server: it can't be changed later without every PIN stopping working |
 | `LISTD_DEFAULT_TZ` | Optional. Your timezone, for example `Pacific/Auckland` (the default). The nightly backup time and the console's times use it |
-| `LISTD_PORT` | Optional. Host port, `8080` by default. `127.0.0.1:8080` keeps listd off the LAN (only for option 2) |
-| `LISTD_TUNNEL_NETWORK` | Option 2 only: the cloudflared stack's Docker network |
+| `LISTD_PORT` | Optional. Host port, `5478` by default. With option 1, `127.0.0.1:5478` keeps listd off the LAN |
+| `TUNNEL_NETWORK` | Option 1 only, and only if cloudflared's network isn't called `proxy` |
 
 The rest (`LISTD_ADMIN_*`, `LISTD_SESSION_DAYS`, `LISTD_BACKUP_KEEP`,
 `LISTD_BACKUP_TIME`, `LOG_LEVEL`) are in [BACKEND.md](BACKEND.md#configuration).
@@ -33,7 +33,7 @@ The rest (`LISTD_ADMIN_*`, `LISTD_SESSION_DAYS`, `LISTD_BACKUP_KEEP`,
 Click **Deploy the stack**. The first build takes a few minutes, because the images
 run the test suites as they build. Then:
 
-1. Open `http://<docker host>:8080` on the LAN (option 1), or go straight to step 3.
+1. Open `http://<docker host>:5478` on the LAN, or set up the tunnel first (step 2).
 2. In **Containers ▸ listd-api-1 ▸ Logs**, find `FIRST-RUN SETUP CODE: XXXX-XXXX`.
 3. In the app, **Create your account** with that code, a username, an email and a
    6-digit PIN.
@@ -44,28 +44,29 @@ In Cloudflare **Zero Trust ▸ Networks ▸ Tunnels**, open your tunnel, then **
 hostnames ▸ Add a public hostname**. Set a subdomain (for example `listd`) on your
 domain, type **HTTP**, and one of the two URLs below.
 
-### Option 1: through the host's port (no changes to either stack)
+### Option 1: on the shared tunnel network (recommended)
 
-URL: `<docker host LAN IP>:8080`, for example `192.168.1.20:8080`.
+For a cloudflared container that serves several stacks over a Docker network, here
+called `proxy`. Traffic stays inside Docker, and listd can be kept off the LAN.
 
-If your cloudflared container uses `network_mode: host`, `localhost:8080` works too.
-listd stays reachable on the LAN at the same address.
-
-### Option 2: over a shared Docker network
-
-Traffic stays inside Docker, and listd can be kept off the LAN.
-
-1. Find the network your cloudflared container is on: **Networks** in Portainer, or
-   `docker network ls` on the host. For a stack called `cloudflared` it is usually
-   `cloudflared_default`. This doesn't work if cloudflared uses `network_mode: host`;
-   use option 1 then.
-2. In the listd stack, set **Additional paths** to `docker-compose.tunnel.yml` and the
-   variable `LISTD_TUNNEL_NETWORK` to that network's name. Optionally set
-   `LISTD_PORT=127.0.0.1:8080` so only the host itself can use the port.
+1. The network must exist and cloudflared must be on it. It is usually created once,
+   with `docker network create proxy`, and declared in the cloudflared stack as an
+   external network. If yours has another name, set `TUNNEL_NETWORK` to it.
+2. In the listd stack, set **Additional paths** to `docker-compose.shared-tunnel.yml`.
+   Optionally set `LISTD_PORT=127.0.0.1:5478` so only the host itself can use the port.
 3. **Update the stack** (or redeploy it).
-4. In the public hostname, use the URL `listd-web:8080`.
+4. In the public hostname, use the URL `listd-web:5478`.
 
-The port is **8080**, not 80: the web container runs as an unprivileged user.
+Only listd's web container joins `proxy`, under the name `listd-web`; the API stays on
+the stack's own network. This doesn't work if cloudflared uses `network_mode: host`;
+use option 2 then.
+
+### Option 2: through the host's port (no changes to either stack)
+
+URL: `<docker host LAN IP>:5478`, for example `192.168.1.20:5478`.
+
+If your cloudflared container uses `network_mode: host`, `localhost:5478` works too.
+listd stays reachable on the LAN at the same address.
 
 ### Check it
 
@@ -134,7 +135,8 @@ Or download an Export from **☰ ▸ Settings ▸ Your data** now and then. Rest
 |--------------|---------------|
 | `pull access denied for listd-api` (or `listd-web`) | An older compose file named the images, so **Re-pull image** looked for them on Docker Hub. Pull and redeploy to get the current one; if that still fails, redeploy once with **Re-pull image** off |
 | A page saying `LISTD_SECRET` isn't set | Add it under the stack's environment variables and update the stack |
-| Cloudflare error 502 or 1033 | The tunnel can't reach listd. Option 1: check the IP and that port 8080 is open on the host. Option 2: check the URL is `listd-web:8080` and that `LISTD_TUNNEL_NETWORK` names cloudflared's network |
+| Cloudflare error 502 or 1033 | The tunnel can't reach listd. Option 1: check the URL is `listd-web:5478` (not 80 or 8080) and that cloudflared is on the `proxy` network. Option 2: check the IP and that port 5478 is open on the host |
+| `network proxy declared as external, but could not be found` | Create it with `docker network create proxy` and add it to the cloudflared stack, or set `TUNNEL_NETWORK` to cloudflared's network |
 | Blank page through the tunnel, fine on the LAN | A Cloudflare feature is injecting a script; see step 3 |
 | "Too many failed sign-ins from this network" | 20 wrong PINs from one address within an hour, across all usernames. It clears itself within the hour, or at once when the api container restarts |
 | "Locked" for a username | 6 wrong PINs for that username. `listd unlock <username>` in the console |

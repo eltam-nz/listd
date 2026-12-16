@@ -22,18 +22,18 @@ export LISTD_SECRET=$(openssl rand -hex 32)   # keep this value; see below
 docker compose up --build
 ```
 
-Then open http://localhost:8080. To use a different port, set `LISTD_PORT=9000`
-(`LISTD_PORT=127.0.0.1:8080` keeps it off the LAN).
+Then open http://localhost:5478. To use a different port, set `LISTD_PORT=9000`
+(`LISTD_PORT=127.0.0.1:5478` keeps it off the LAN).
 
 The stack has two containers:
 
 | Service | What it does |
 |---------|--------------|
-| `web` | nginx on port 8080: serves the app, adds the security headers and forwards `/api/*` to `api`. The only published port |
+| `web` | nginx on port 5478: serves the app, adds the security headers and forwards `/api/*` to `api`. The only published port |
 | `api` | Node API on port 3000 inside the stack, with its data in the `listd-data` volume |
 
 To check the server, open ☰ in the app (it shows "Server 0.2.0 · connected"), or
-visit http://localhost:8080/api/health.
+visit http://localhost:5478/api/health.
 
 ### LISTD_SECRET
 
@@ -135,10 +135,12 @@ Stacks ▸ Add stack ▸ Repository, reference `refs/heads/working`, compose pat
 use **Pull and redeploy**. The images are always built from the repository, so the
 **Re-pull image** switch makes no difference.
 
-[docs/DEPLOY.md](docs/DEPLOY.md) has the full steps: both ways of connecting your
-existing cloudflared tunnel (through port 8080, or over a shared Docker network with
-`docker-compose.tunnel.yml`), the Cloudflare settings to leave off, copying backups off
-the server, and troubleshooting.
+For a cloudflared container on the shared `proxy` Docker network, add
+`docker-compose.shared-tunnel.yml` under **Additional paths** and route the public
+hostname to `http://listd-web:5478` (another network name goes in `TUNNEL_NETWORK`).
+[docs/DEPLOY.md](docs/DEPLOY.md) has the full steps, the other way of connecting the
+tunnel (through the host's port 5478), the Cloudflare settings to leave off, copying
+backups off the server, and troubleshooting.
 
 ## Develop
 

@@ -1,9 +1,10 @@
 # listd
-#   docker compose up --build        -> http://localhost:8080
+#   docker compose up --build        -> http://localhost:5478
 # In Portainer: Stacks > Add stack > Repository, compose path docker-compose.yml.
 # Only the web container publishes a port; it serves the app and proxies /api to the api container.
 # Both run as unprivileged users with a read-only filesystem; the api writes only to its volume.
-# See docs/DEPLOY.md for Portainer and the Cloudflare tunnel.
+# See docs/DEPLOY.md for Portainer and the Cloudflare tunnel; for a cloudflared container on
+# the shared "proxy" network, add docker-compose.shared-tunnel.yml (Portainer: Additional paths).
 
 x-hardening: &hardening
   read_only: true
@@ -25,8 +26,8 @@ services:
     pull_policy: build
     <<: *hardening
     ports:
-      # LISTD_PORT=127.0.0.1:8080 keeps it off the LAN (tunnel option 2 in docs/DEPLOY.md)
-      - "${LISTD_PORT:-8080}:8080"
+      # LISTD_PORT=127.0.0.1:5478 keeps it off the LAN (with tunnel option 1 in docs/DEPLOY.md)
+      - "${LISTD_PORT:-5478}:5478"
     depends_on:
       api:
         condition: service_healthy

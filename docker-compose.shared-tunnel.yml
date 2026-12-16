@@ -1,0 +1,23 @@
+# Shared-tunnel mode: let an existing cloudflared container reach listd's web
+# container over its Docker network ("proxy" unless TUNNEL_NETWORK says otherwise).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.shared-tunnel.yml up -d
+#   (Portainer: add this file under "Additional paths")
+#
+# Route the public hostname to http://listd-web:5478
+#
+# Only the web container joins the tunnel network; the api stays on the stack's own
+# network, reachable only through web. Other containers on that network can reach
+# listd-web:5478 too, as LAN devices can through the host port.
+# To also keep listd off the LAN, set LISTD_PORT=127.0.0.1:5478. See docs/DEPLOY.md.
+services:
+  web:
+    networks:
+      default: {}
+      tunnel:
+        aliases: [listd-web]
+
+networks:
+  tunnel:
+    external: true
+    name: ${TUNNEL_NETWORK:-proxy}

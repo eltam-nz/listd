@@ -61,7 +61,7 @@ for example email-to-Inbox, a CLI or a share target using the same grammar.
 ### Now (phase 2)
 
 ```
-browser ── Cloudflare tunnel or LAN ── nginx (web: static SPA, headers, port 8080)
+browser ── Cloudflare tunnel or LAN ── nginx (web: static SPA, headers, port 5478)
              └── /api/* ── api (Fastify, SQLite in the listd-data volume)
 ```
 
@@ -72,7 +72,7 @@ schema so accounts can be added later.
 ## Running
 
 ```bash
-docker compose up --build      # → http://localhost:8080
+docker compose up --build      # → http://localhost:5478
 ```
 
 Development without Docker: `npm install` at the root, then `npm run dev:api` and `npm run dev:web` (port 5173).
