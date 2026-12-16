@@ -14,7 +14,7 @@ import { ensureGroupPath, groupDto, liveGroups } from './groups';
 import { addItems, createList, itemDto, listWithItems, requireList } from './lists';
 import { createTask, taskDto } from './tasks';
 
-type GroupLike = { id: string; parentId: string | null; name: string };
+type GroupLike = { id: string; parentId: string | null; name: string; kind: 'group' | 'project' };
 
 /** Paths for the parser, from groups as stored or as the API returns them. */
 export function groupRefs(groups: GroupLike[]): GroupRef[] {
@@ -23,7 +23,7 @@ export function groupRefs(groups: GroupLike[]): GroupRef[] {
     const p = g.parentId ? byId.get(g.parentId) : undefined;
     return p ? [...path(p), g.name] : [g.name];
   };
-  return groups.map((g) => ({ id: g.id, path: path(g) }));
+  return groups.map((g) => ({ id: g.id, path: path(g), kind: g.kind }));
 }
 
 /** What the parser sees: the same context the UI builds from its store. */
@@ -64,7 +64,7 @@ export function capture(w: Write, input: CaptureRequest, timezone: string, now: 
     };
   }
 
-  const g = r.group ? (r.group.id ? { id: r.group.id, created: [] } : ensureGroupPath(w, r.group.path, ids.groups)) : null;
+  const g = r.group ? (r.group.id ? { id: r.group.id, created: [] } : ensureGroupPath(w, r.group.path, ids.groups, r.group.kind)) : null;
   const groupId = g?.id ?? null;
   const groups = (g?.created ?? []).map(groupDto);
 

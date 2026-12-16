@@ -46,19 +46,65 @@ describe('groups', () => {
   });
   it('creates new groups from one word', () => {
     const r = task('gr Garden prune roses');
-    expect(r.group).toEqual({ path: ['Garden'], isNew: true });
+    expect(r.group).toEqual({ kind: 'group', path: ['Garden'], isNew: true });
     expect(r.title).toBe('prune roses');
   });
   it('creates a new subgroup under an existing parent', () => {
-    expect(task('gr lamp/shade order fabric').group).toEqual({ path: ['Lamp', 'shade'], isNew: true });
+    expect(task('gr lamp/shade order fabric').group).toEqual({ kind: 'group', path: ['Lamp', 'shade'], isNew: true });
   });
   it('supports quoted new names with spaces', () => {
     const r = task('gr "Car Stuff" rego');
-    expect(r.group).toEqual({ path: ['Car Stuff'], isNew: true });
+    expect(r.group).toEqual({ kind: 'group', path: ['Car Stuff'], isNew: true });
     expect(r.title).toBe('rego');
   });
   it('falls back to the context group', () => {
     expect(task('sand base', { contextGroupId: 'lamp' }).group).toMatchObject({ id: 'lamp', fromContext: true });
+  });
+});
+
+describe('projects', () => {
+  const withProjects: Partial<ParseContext> = {
+    groups: [
+      ...ctx.groups,
+      { id: 'p-lamp', path: ['Lamp'], kind: 'project' },
+      { id: 'p-site', path: ['Website'], kind: 'project' },
+      { id: 'p-copy', path: ['Website', 'Copy'], kind: 'project' },
+    ],
+  };
+  it('pr targets projects, gr targets groups, even with the same name', () => {
+    expect(task('pr Lamp complete wiring fri', withProjects).group).toMatchObject({ id: 'p-lamp', kind: 'project', isNew: false });
+    expect(task('gr Lamp complete wiring fri', withProjects).group).toMatchObject({ id: 'lamp', kind: 'group', isNew: false });
+  });
+  it('a bare subproject name and a path both work', () => {
+    expect(task('pr Copy write intro', withProjects).group).toMatchObject({ id: 'p-copy', path: ['Website', 'Copy'] });
+    expect(task('pr website/copy write intro', withProjects).group?.id).toBe('p-copy');
+  });
+  it('gr does not find a project, and pr does not find a group', () => {
+    const r = task('gr Website fix footer', withProjects);
+    expect(r.group).toMatchObject({ kind: 'group', path: ['Website'], isNew: true });
+    expect(r.title).toBe('fix footer');
+    expect(task('pr Wiring buy wire', withProjects).group).toMatchObject({ kind: 'project', path: ['Wiring'], isNew: true });
+  });
+  it('a new project, a new subproject under an existing one, and quotes', () => {
+    expect(task('pr Garden dig beds').group).toMatchObject({ kind: 'project', path: ['Garden'], isNew: true });
+    expect(task('pr Website/Launch book venue', withProjects).group).toMatchObject({ kind: 'project', path: ['Website', 'Launch'], isNew: true });
+    expect(task('pr "Spare Room" paint').group).toMatchObject({ kind: 'project', path: ['Spare Room'] });
+  });
+  it('"PR" in capitals stays in the title', () => {
+    const r = task('review PR tomorrow', withProjects);
+    expect(r.group).toBeNull();
+    expect(r.title).toBe('review PR');
+  });
+  it('only one of gr and pr is used', () => {
+    const r = task('pr Lamp buy bulbs gr Home Reno', withProjects);
+    expect(r.group?.id).toBe('p-lamp');
+    expect(r.title).toBe('buy bulbs gr Home Reno');
+  });
+  it('the page you are on gives its kind', () => {
+    expect(task('buy bulbs', { ...withProjects, contextGroupId: 'p-lamp' }).group).toMatchObject({ id: 'p-lamp', kind: 'project', fromContext: true });
+  });
+  it('words that are properties of plain objects are just words', () => {
+    expect(task('constructor toString valueOf').title).toBe('constructor toString valueOf');
   });
 });
 

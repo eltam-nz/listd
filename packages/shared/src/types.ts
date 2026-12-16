@@ -1,9 +1,16 @@
 export type ID = string;
 export type Mode = 'task' | 'list' | 'event';
 
+/**
+ * Groups and Projects work the same way; projects are kept apart in the sidebar and
+ * targeted with `pr` instead of `gr`. A subgroup has its parent's kind.
+ */
+export type GroupKind = 'group' | 'project';
+
 /** A Group (top level) or Subgroup (parentId set). Unlimited depth in the model, UI shows 2 levels. */
 export interface Group {
   id: ID;
+  kind: GroupKind;
   name: string;
   icon?: string; // emoji
   color: string; // hex, used for the coloured bar / dot

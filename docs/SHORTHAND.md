@@ -5,6 +5,7 @@ fields; **everything else becomes the title**. Order doesn't matter.
 
 ```
 gr Lamp complete wiring fri        → Task "complete wiring" · group Lamp · due Fri
+pr Lamp complete wiring fri        → the same, in the project Lamp
 complete wiring fri gr Lamp        → same
 ```
 
@@ -35,8 +36,16 @@ or jump with `Alt+1/2/3`.
 | New subgroup | `gr Lamp/Shade` | Created under the existing `Lamp`. |
 | New name with spaces | `gr "Car Stuff"` | Quotes are needed only for new multi-word names. |
 
-While the caret is after `gr`, matching groups are suggested; `Tab` accepts the first one.
-When you add from inside a group's page, that group is used unless you type a `gr`.
+### Projects
+
+Projects work exactly like groups, with `pr` instead of `gr`: `pr Website fix footer`,
+`pr Website/Copy`, `pr "Spare Room"`. `pr` only finds projects and `gr` only finds groups,
+so a group and a project can share a name. Type `pr` in lower case: `PR` in capitals stays
+in the title ("review PR tomorrow"). Only one of `gr` and `pr` is read per line.
+
+While the caret is after `gr` or `pr`, matching groups or projects are suggested; `Tab`
+accepts the first one. When you add from inside a group's or project's page, it is used
+unless you type a `gr` or `pr`.
 
 In List mode, a dropdown of existing lists appears while you type the list name. It is
 sorted by most recently edited and narrowed to the targeted group, whether typed with

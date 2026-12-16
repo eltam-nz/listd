@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, CheckSquare, Clock, CornerDownLeft, Flag, Folder, HelpCircle, ListChecks, Timer, X } from 'lucide-react';
+import { CalendarDays, CheckSquare, Clock, CornerDownLeft, Flag, Folder, FolderKanban, HelpCircle, ListChecks, Timer, X } from 'lucide-react';
 import { formatDistanceToNowStrict } from 'date-fns';
-import { listColon, parseQuick, type ParsedToken, type ParseResult } from '@listd/shared/parser';
+import { groupKeyword, kindOf, listColon, parseQuick, type ParsedToken, type ParseResult } from '@listd/shared/parser';
 import { groupPath, groupRefs, groupTree, useData } from '../store';
 import { toastCreated } from '../feedback';
 import { go, useUI } from '../ui';
 import { relDay, fmtTimeShort } from '../lib/dates';
-import type { List, Mode } from '@listd/shared/types';
+import type { GroupKind, List, Mode } from '@listd/shared/types';
+import { words } from '../lib/kinds';
 
 export const MODES: { mode: Mode; label: string; icon: typeof CheckSquare; placeholder: string }[] = [
   { mode: 'task', label: 'Task', icon: CheckSquare, placeholder: 'gr Lamp complete wiring fri' },
@@ -15,6 +16,8 @@ export const MODES: { mode: Mode; label: string; icon: typeof CheckSquare; place
 ];
 
 const TOKEN_ICON = { group: Folder, date: CalendarDays, time: Clock, duration: Timer, priority: Flag };
+/** Icon for a group or a project (chips, suggestions). */
+export const kindIcon = (kind: GroupKind | undefined) => (kind === 'project' ? FolderKanban : Folder);
 
 interface Props {
   variant: 'inline' | 'sheet';
@@ -78,13 +81,15 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
     if (autoFocus) setTimeout(() => inputRef.current?.focus(), 30);
   }, [autoFocus]);
 
-  // group autocomplete: active while the caret sits in the word after "gr"
+  // group autocomplete: active while the caret sits in the word after "gr" (or "pr" for projects)
   const suggest = useMemo(() => {
     const before = text.slice(0, caret);
-    const m = /(?:^|\s)gr\s+([^\s"]*)$/i.exec(before);
-    if (!m) return null;
-    const partial = m[1].toLowerCase();
+    const m = /(?:^|\s)(gr|pr)\s+([^\s"]*)$/i.exec(before);
+    const kind = m && groupKeyword(m[1]);
+    if (!m || !kind) return null;
+    const partial = m[2].toLowerCase();
     const items = refs
+      .filter((r) => kindOf(r) === kind)
       .map((r) => ({ ...r, label: r.path.join('/') }))
       .filter((r) => r.label.toLowerCase().includes(partial) || r.path[r.path.length - 1].toLowerCase().startsWith(partial))
       .sort((a, b) => a.path.length - b.path.length || a.label.localeCompare(b.label))
@@ -92,7 +97,7 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
     const exact = (r: (typeof items)[number]) =>
       r.label.toLowerCase() === partial || r.path[r.path.length - 1].toLowerCase() === partial;
     if (items.length === 1 && exact(items[0])) return null;
-    return { from: caret - m[1].length, items };
+    return { from: caret - m[2].length, kind, items };
   }, [text, caret, refs]);
 
   // list dropdown: while typing a list name (before the colon), most recently edited first,
@@ -318,7 +323,7 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
         <div className="capture__suggest">
           {suggest.items.map((s, i) => (
             <button key={s.id} className="suggest" onMouseDown={(e) => (e.preventDefault(), applySuggestion(s.label))}>
-              <Folder size={13} /> {s.path.join(' › ')}
+              {s.kind === 'project' ? <FolderKanban size={13} /> : <Folder size={13} />} {s.path.join(' › ')}
               {i === 0 && <kbd>Tab</kbd>}
             </button>
           ))}
@@ -400,7 +405,7 @@ function Preview({
       </span>
       <span className="preview__chips">
         {parsed.tokens.map((t) => {
-          const Icon = TOKEN_ICON[t.kind];
+          const Icon = t.kind === 'group' ? kindIcon(parsed.group?.kind) : TOKEN_ICON[t.kind];
           const isNewGroup = t.kind === 'group' && parsed.group?.isNew;
           return (
             <span key={t.key} className={`chip chip--${t.kind}`} title={`Parsed from “${t.text}”`}>
@@ -415,9 +420,9 @@ function Preview({
         })}
         {parsed.group?.fromContext && (
           <span className="chip chip--group chip--soft">
-            <Folder size={13} />
+            {parsed.group.kind === 'project' ? <FolderKanban size={13} /> : <Folder size={13} />}
             {parsed.group.path.join(' › ')}
-            <button aria-label="Don't put it in this group" onClick={onDropContext}>
+            <button aria-label={`Don't put it in this ${words(parsed.group.kind).one}`} onClick={onDropContext}>
               <X size={12} />
             </button>
           </span>

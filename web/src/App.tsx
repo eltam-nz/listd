@@ -22,8 +22,10 @@ import { SettingsSheet } from './components/Settings';
 import { SyncBadge } from './components/SyncBadge';
 import { toastDeleted } from './feedback';
 import { CompletedView, EventsView, GroupView, HomeView, InboxView, ListsView, ListView, TodayView, UpcomingView } from './views/Views';
-import { groupPath, groupRefs, useData } from './store';
+import { groupPath, useData } from './store';
 import { go, useRoute, useUI, type Route } from './ui';
+import { words } from './lib/kinds';
+import { GroupOptions } from './components/GroupOptions';
 import type { Mode } from '@listd/shared/types';
 
 const TITLES: Partial<Record<Route['name'], [string, typeof Inbox]>> = {
@@ -150,6 +152,8 @@ function GroupHead({ id }: { id: string }) {
   const [menu, setMenu] = useState(false);
   const [addingSub, setAddingSub] = useState(false);
   if (!g) return <h1 className="main__title">Group</h1>;
+  const w = words(g.kind);
+  const other = g.kind === 'project' ? 'group' : 'project';
   return (
     <>
       <div className="main__title group-head">
@@ -159,26 +163,38 @@ function GroupHead({ id }: { id: string }) {
           </a>
         ))}
         {g.icon ? <span className="emoji">{g.icon}</span> : <span className="ring" style={{ '--c': g.color } as React.CSSProperties} />}
-        <input className="title-edit" value={g.name} onChange={(e) => updateGroup(g.id, { name: e.target.value })} aria-label="Group name" />
+        <input className="title-edit" value={g.name} onChange={(e) => updateGroup(g.id, { name: e.target.value })} aria-label={`${w.One} name`} />
       </div>
       <span className="spacer" />
       {addingSub && (
         <div className="head-pop">
-          <NewGroupInput parentId={g.id} done={() => setAddingSub(false)} />
+          <NewGroupInput parentId={g.id} kind={g.kind} done={() => setAddingSub(false)} />
         </div>
       )}
       <div className="menu-wrap">
-        <button className="icon-btn" onClick={() => setMenu(!menu)} aria-label="Group actions">
+        <button className="icon-btn" onClick={() => setMenu(!menu)} aria-label={`${w.One} actions`}>
           <MoreHorizontal size={20} />
         </button>
         {menu && (
           <>
             <div className="menu-backdrop" onClick={() => setMenu(false)} />
             <div className="menu right">
-              {!g.parentId && <button onClick={() => (setAddingSub(true), setMenu(false))}>Add subgroup</button>}
+              {!g.parentId && <button onClick={() => (setAddingSub(true), setMenu(false))}>Add {w.sub}</button>}
+              {!g.parentId && (
+                <button
+                  onClick={() => {
+                    const taken = groups.some((x) => !x.parentId && x.kind === other && x.name.toLowerCase() === g.name.toLowerCase());
+                    if (taken) alert(`There is already a ${words(other).one} called “${g.name}”. Rename one of them first.`);
+                    else updateGroup(g.id, { kind: other });
+                    setMenu(false);
+                  }}
+                >
+                  Move to {words(other).many}
+                </button>
+              )}
               <button
                 onClick={() => {
-                  const icon = prompt('Emoji for this group (blank for a coloured dot)', g.icon ?? '');
+                  const icon = prompt(`Emoji for this ${w.one} (blank for a coloured dot)`, g.icon ?? '');
                   if (icon !== null) updateGroup(g.id, { icon: icon.trim() || undefined });
                   setMenu(false);
                 }}
@@ -196,7 +212,7 @@ function GroupHead({ id }: { id: string }) {
                   setMenu(false);
                 }}
               >
-                <Trash2 size={14} /> Delete group
+                <Trash2 size={14} /> Delete {w.one}
               </button>
             </div>
           </>
@@ -208,11 +224,9 @@ function GroupHead({ id }: { id: string }) {
 
 function ListHead({ id }: { id: string }) {
   const list = useData((s) => s.lists.find((l) => l.id === id));
-  const groups = useData((s) => s.groups);
   const { updateList, deleteList } = useData();
   const [menu, setMenu] = useState(false);
   if (!list) return <h1 className="main__title">List</h1>;
-  const refs = groupRefs(groups).sort((a, b) => a.path.join('/').localeCompare(b.path.join('/')));
   return (
     <>
       <div className="main__title">
@@ -224,11 +238,7 @@ function ListHead({ id }: { id: string }) {
         <Folder size={15} />
         <select value={list.groupId ?? ''} onChange={(e) => updateList(id, { groupId: e.target.value || null })}>
           <option value="">No group</option>
-          {refs.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.path.join(' › ')}
-            </option>
-          ))}
+          <GroupOptions />
         </select>
       </label>
       <button className="icon-btn" title={list.pinned ? 'Unpin' : 'Pin to sidebar'} onClick={() => updateList(id, { pinned: !list.pinned })}>

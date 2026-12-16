@@ -66,6 +66,10 @@ unattended setup (remove `LISTD_ADMIN_PIN` afterwards).
   what the server has.
 - **Other devices:** a change made on your phone shows on the computer as soon as you
   switch back to listd there, and within about a minute if it stays open in front.
+- **Groups and Projects** work the same way; Projects sit below Groups in the sidebar,
+  for specific projects as opposed to general areas. Quick-add uses `gr Name` for a group
+  and `pr Name` for a project. A group's **⋯** menu has **Move to Projects** (and back),
+  which takes its subgroups along.
 - **Search** (the magnifier at the top of the sidebar, or `Ctrl K`): titles, notes, list items and event locations, including
   completed tasks and past events. Words match from their start, in any order
   (`mil oat` finds "oat milk").

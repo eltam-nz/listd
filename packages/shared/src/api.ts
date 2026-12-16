@@ -46,11 +46,14 @@ export const Icon = z.string().min(1).max(16);
 export const Priority = z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]);
 export const SortKey = z.string().refine(isSortKey, 'Not a valid sort key.');
 export const Mode = z.enum(['task', 'list', 'event']);
+export const GroupKind = z.enum(['group', 'project']);
 
 /* ------------------------------------------------------------------ requests */
 
 export const GroupCreate = z.strictObject({
   id: Id.optional(),
+  /** Top level only (default group); a subgroup takes its parent's kind. */
+  kind: GroupKind.optional(),
   name: GroupName,
   parentId: Id.nullable().optional(),
   icon: Icon.nullable().optional(),
@@ -58,6 +61,8 @@ export const GroupCreate = z.strictObject({
   sortKey: SortKey.optional(),
 });
 export const GroupPatch = z.strictObject({
+  /** Moves a top-level group, with its subgroups, between Groups and Projects. */
+  kind: GroupKind.optional(),
   name: GroupName.optional(),
   parentId: Id.nullable().optional(),
   icon: Icon.nullable().optional(),
@@ -149,6 +154,7 @@ interface Row {
 }
 
 export interface GroupDto extends Row {
+  kind: 'group' | 'project';
   parentId: string | null;
   name: string;
   icon: string | null;
@@ -286,6 +292,7 @@ export const EXPORT_VERSION = 1;
 const Stamp = z.iso.datetime({ offset: true });
 const ExportGroup = z.object({
   id: Id,
+  kind: GroupKind.optional(), // absent in files from before projects: a group
   parentId: Id.nullable(),
   name: GroupName,
   icon: Icon.nullable().optional(),

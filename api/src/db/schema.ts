@@ -110,6 +110,8 @@ export const groups = sqliteTable(
   'groups',
   {
     id: text('id').primaryKey(),
+    /** 'group' or 'project'; subgroups have their parent's kind */
+    kind: text('kind', { enum: ['group', 'project'] }).notNull().default('group'),
     parentId: text('parent_id'),
     name: text('name').notNull(),
     icon: text('icon'),

@@ -9,8 +9,14 @@ import { badRef, checkNewId, checkRestorable, conflict, notFound, type Q, type W
 
 type Row = typeof groups.$inferSelect;
 
+type Kind = Row['kind'];
+
+/** "group" or "project", for messages. */
+export const kindWord = (kind: Kind) => (kind === 'project' ? 'project' : 'group');
+
 export const groupDto = (g: Row): GroupDto => ({
   id: g.id,
+  kind: g.kind,
   parentId: g.parentId,
   name: g.name,
   icon: g.icon,
@@ -64,14 +70,20 @@ export function checkGroupRef(q: Q, ws: string, id: string | null | undefined) {
 
 const sameParent = (parentId: string | null) => (parentId ? eq(groups.parentId, parentId) : isNull(groups.parentId));
 
-function siblingNamed(q: Q, ws: string, parentId: string | null, name: string, exceptId?: string) {
+/**
+ * A live group with this name next to where one is going. At the top level only the same
+ * kind counts, so a group and a project can share a name; subgroups share their parent's kind.
+ */
+function siblingNamed(q: Q, ws: string, parentId: string | null, kind: Kind, name: string, exceptId?: string) {
   return q
     .select()
     .from(groups)
-    .where(and(live(ws), sameParent(parentId), sql`lower(${groups.name}) = lower(${name})`))
+    .where(and(live(ws), sameParent(parentId), parentId ? undefined : eq(groups.kind, kind), sql`lower(${groups.name}) = lower(${name})`))
     .all()
     .find((g) => g.id !== exceptId);
 }
+
+const nameTaken = (kind: Kind, name: string) => conflict(`There is already a ${kindWord(kind)} called “${name}” here.`);
 
 /** Parent for a new or moved group: must exist here and be top-level (Group › Subgroup only). */
 function checkParent(q: Q, ws: string, parentId: string | null | undefined): Row | undefined {
@@ -93,13 +105,15 @@ export function createGroup(w: Write, input: GroupCreateIn & { name: string }): 
   }
   const parentId = input.parentId ?? null;
   const parent = checkParent(tx, ws, parentId);
-  if (siblingNamed(tx, ws, parentId, input.name)) throw conflict(`There is already a group called “${input.name}” here.`);
+  const kind = parent?.kind ?? input.kind ?? 'group';
+  if (siblingNamed(tx, ws, parentId, kind, input.name)) throw nameTaken(kind, input.name);
   const topLevel = tx.select({ n: sql<number>`count(*)` }).from(groups).where(and(live(ws), isNull(groups.parentId))).get()!.n;
   const group = tx
     .insert(groups)
     .values({
       id: input.id ?? uuidv7(),
       workspaceId: ws,
+      kind,
       parentId,
       name: input.name,
       icon: input.icon ?? null,
@@ -118,20 +132,33 @@ export function patchGroup(w: Write, id: string, patch: GroupPatchIn) {
   const { tx, ws } = w;
   const g = requireGroup(tx, ws, id);
   const parentId = patch.parentId === undefined ? g.parentId : patch.parentId;
+  let parent: Row | undefined;
   if (patch.parentId !== undefined && patch.parentId !== g.parentId) {
     if (patch.parentId === id) throw new HttpProblem(400, 'Bad Request', 'A group can’t be inside itself.');
-    checkParent(tx, ws, patch.parentId);
+    parent = checkParent(tx, ws, patch.parentId);
     if (patch.parentId && tx.select().from(groups).where(and(live(ws), eq(groups.parentId, id))).get()) {
       throw new HttpProblem(400, 'Bad Request', 'This group has subgroups, so it can’t become a subgroup.');
     }
+  } else if (parentId) {
+    parent = liveGroup(tx, ws, parentId);
   }
+  // a subgroup has its parent's kind; a top-level one can move between Groups and Projects
+  if (parentId && patch.kind !== undefined && patch.kind !== parent?.kind) {
+    throw new HttpProblem(400, 'Bad Request', 'A subgroup is the same kind as its parent; move the parent instead.');
+  }
+  const kind = parent?.kind ?? patch.kind ?? g.kind;
   const name = patch.name ?? g.name;
-  if ((patch.name !== undefined || parentId !== g.parentId) && siblingNamed(tx, ws, parentId, name, id)) {
-    throw conflict(`There is already a group called “${name}” here.`);
+  if ((patch.name !== undefined || parentId !== g.parentId || kind !== g.kind) && siblingNamed(tx, ws, parentId, kind, name, id)) {
+    throw nameTaken(kind, name);
+  }
+  if (kind !== g.kind) {
+    // deleted subgroups too, so one restored later matches its parent
+    tx.update(groups).set({ kind, updatedAt: w.now, seq: w.seq() }).where(and(eq(groups.workspaceId, ws), eq(groups.parentId, id))).run();
   }
   return tx
     .update(groups)
     .set({
+      ...(kind !== g.kind && { kind }),
       ...(patch.name !== undefined && { name: patch.name }),
       ...(patch.icon !== undefined && { icon: patch.icon }),
       ...(patch.color !== undefined && { color: patch.color }),
@@ -173,15 +200,15 @@ export function restoreGroup(w: Write, id: string) {
   if (!g) throw notFound('group');
   if (!g.deletedAt) return g;
   checkRestorable(g.deletedAt, w.now);
-  if (g.parentId && !liveGroup(tx, ws, g.parentId)) throw conflict('Restore its parent group first.');
-  if (siblingNamed(tx, ws, g.parentId, g.name)) throw conflict(`There is already a group called “${g.name}” here.`);
+  if (g.parentId && !liveGroup(tx, ws, g.parentId)) throw conflict(`Restore its parent ${kindWord(g.kind)} first.`);
+  if (siblingNamed(tx, ws, g.parentId, g.kind, g.name)) throw nameTaken(g.kind, g.name);
   const children = tx
     .select()
     .from(groups)
     .where(and(eq(groups.workspaceId, ws), eq(groups.parentId, id), eq(groups.deletedAt, g.deletedAt)))
     .all()
     // a subgroup re-created since then keeps its name; the deleted one stays deleted
-    .filter((c) => !siblingNamed(tx, ws, id, c.name));
+    .filter((c) => !siblingNamed(tx, ws, id, g.kind, c.name));
   const ids = [id, ...children.map((c) => c.id)];
   tx.update(groups).set({ deletedAt: null, updatedAt: w.now, seq: w.seq() }).where(inArray(groups.id, ids)).run();
   for (const table of [tasks, events, lists] as const) {
@@ -194,22 +221,22 @@ export function restoreGroup(w: Write, id: string) {
 }
 
 /**
- * Finds or creates the groups along `path` (quick-add's `gr Home/Kitchen`). New groups
- * take the ids in `ids`, outermost first.
+ * Finds or creates the groups along `path` (quick-add's `gr Home/Kitchen`, or
+ * `pr Website/Copy` with kind "project"). New groups take the ids in `ids`, outermost first.
  */
-export function ensureGroupPath(w: Write, path: string[], ids: string[] = []): { id: string; created: Row[] } {
+export function ensureGroupPath(w: Write, path: string[], ids: string[] = [], kind: Kind = 'group'): { id: string; created: Row[] } {
   if (path.length > MAX_GROUP_DEPTH) {
     throw new HttpProblem(400, 'Bad Request', `Groups go ${MAX_GROUP_DEPTH} levels deep: Group › Subgroup.`);
   }
   const created: Row[] = [];
   let parentId: string | null = null;
   for (const name of path) {
-    const existing = siblingNamed(w.tx, w.ws, parentId, name);
+    const existing = siblingNamed(w.tx, w.ws, parentId, kind, name);
     if (existing) {
       parentId = existing.id;
       continue;
     }
-    const r = createGroup(w, { id: ids[created.length], name, parentId });
+    const r = createGroup(w, { id: ids[created.length], kind, name, parentId });
     if (r.created) created.push(r.group);
     parentId = r.group.id;
   }

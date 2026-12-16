@@ -5,7 +5,7 @@
  * the same workspace changes nothing, and importing it into a fresh server restores it.
  * Import merges:
  * - a row whose id is already here is left as it is;
- * - a group with the same name and parent as one here is reused;
+ * - a group with the same name and parent (and, at the top level, kind) as one here is reused;
  * - a row that was deleted here comes back as it is in the file;
  * - an id used in another workspace is replaced by one derived from it (the same each
  *   time), and references to it follow;
@@ -32,6 +32,7 @@ export function exportWorkspace(q: Q, ws: string, now: Date): ExportFile {
     exportedAt: now.toISOString(),
     groups: liveGroups(q, ws).map((g) => ({
       id: g.id,
+      kind: g.kind,
       parentId: g.parentId,
       name: g.name,
       icon: g.icon,
@@ -144,7 +145,8 @@ export function importWorkspace(w: Write, file: ExportFile): ImportResult {
         and(
           eq(groups.workspaceId, ws),
           isNull(groups.deletedAt),
-          parent ? eq(groups.parentId, parent.id) : isNull(groups.parentId),
+          // top level: the same kind (a group and a project can share a name)
+          parent ? eq(groups.parentId, parent.id) : and(isNull(groups.parentId), eq(groups.kind, g.kind ?? 'group')),
           sql`lower(${groups.name}) = lower(${g.name})`,
         ),
       )
@@ -154,7 +156,7 @@ export function importWorkspace(w: Write, file: ExportFile): ImportResult {
       existing++;
       continue;
     }
-    const { group } = createGroup(w, { id: place.id, name: g.name, parentId: parent?.id ?? null, icon: g.icon ?? null, color: g.color, sortKey: g.sortKey });
+    const { group } = createGroup(w, { id: place.id, kind: g.kind ?? 'group', name: g.name, parentId: parent?.id ?? null, icon: g.icon ?? null, color: g.color, sortKey: g.sortKey });
     if (g.createdAt) tx.update(groups).set({ createdAt: g.createdAt }).where(eq(groups.id, group.id)).run();
     groupMap.set(g.id, group.id);
     added.groups++;

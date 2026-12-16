@@ -10,7 +10,7 @@ import { colorForNewGroup } from '@listd/shared/colors';
 import { uuidv7 } from '@listd/shared/ids';
 import type { GroupRef, ParseResult } from '@listd/shared/parser';
 import { keyAfter } from '@listd/shared/sortkey';
-import type { CalEvent, Group, ID, List, ListItem, Mode, Task } from '@listd/shared/types';
+import type { CalEvent, Group, GroupKind, ID, List, ListItem, Mode, Task } from '@listd/shared/types';
 import { api } from './api';
 import {
   EVENT_FIELDS,
@@ -67,8 +67,9 @@ interface DataState {
   /** Adds rows the store doesn't hold yet, e.g. an older completed task found by search. */
   remember: (rows: { tasks?: TaskDto[]; events?: EventDto[] }) => void;
 
-  ensureGroupPath: (path: string[]) => ID;
-  addGroup: (name: string, parentId: ID | null, icon?: string) => ID;
+  ensureGroupPath: (path: string[], kind?: GroupKind) => ID;
+  /** kind applies at the top level; a subgroup takes its parent's */
+  addGroup: (name: string, parentId: ID | null, icon?: string, kind?: GroupKind) => ID;
   updateGroup: (id: ID, patch: Partial<Group>) => void;
   deleteGroup: (id: ID) => void;
 
@@ -142,11 +143,12 @@ export const useData = create<DataState>()((set, get) => {
       .at(-1);
 
   /** Adds a group locally only (quick-add creates groups on the server itself). */
-  const addGroupLocal = (name: string, parentId: ID | null, icon?: string): Group => {
+  const addGroupLocal = (name: string, parentId: ID | null, icon?: string, kind: GroupKind = 'group'): Group => {
     const s = get();
     const parent = s.groups.find((g) => g.id === parentId);
     const group: Group = {
       id: uuidv7(),
+      kind: parent?.kind ?? kind,
       name,
       icon,
       parentId,
@@ -157,14 +159,16 @@ export const useData = create<DataState>()((set, get) => {
     return group;
   };
 
-  const ensureGroupPathLocal = (path: string[]) => {
+  const ensureGroupPathLocal = (path: string[], kind: GroupKind = 'group') => {
     const created: ID[] = [];
     let parentId: ID | null = null;
     for (const name of path) {
-      const existing: Group | undefined = get().groups.find((g) => g.parentId === parentId && g.name.toLowerCase() === name.toLowerCase());
+      const existing: Group | undefined = get().groups.find(
+        (g) => g.parentId === parentId && (parentId || g.kind === kind) && g.name.toLowerCase() === name.toLowerCase(),
+      );
       if (existing) parentId = existing.id;
       else {
-        parentId = addGroupLocal(name, parentId).id;
+        parentId = addGroupLocal(name, parentId, undefined, kind).id;
         created.push(parentId);
       }
     }
@@ -227,27 +231,30 @@ export const useData = create<DataState>()((set, get) => {
 
     /* ------------------------------------------------------------ groups */
 
-    ensureGroupPath: (path) => {
-      const { id, created } = ensureGroupPathLocal(path);
+    ensureGroupPath: (path, kind) => {
+      const { id, created } = ensureGroupPathLocal(path, kind);
       for (const gid of created) {
         const g = get().groups.find((x) => x.id === gid)!;
-        outbox.push({ key: `group:${g.id}`, method: 'POST', path: '/api/groups', body: { id: g.id, name: g.name, parentId: g.parentId, color: g.color, sortKey: g.sortKey }, apply: applyGroup });
+        outbox.push({ key: `group:${g.id}`, method: 'POST', path: '/api/groups', body: { id: g.id, kind: g.kind, name: g.name, parentId: g.parentId, color: g.color, sortKey: g.sortKey }, apply: applyGroup });
       }
       return id;
     },
-    addGroup: (name, parentId, icon) => {
-      const g = addGroupLocal(name, parentId, icon);
+    addGroup: (name, parentId, icon, kind) => {
+      const g = addGroupLocal(name, parentId, icon, kind);
       outbox.push({
         key: `group:${g.id}`,
         method: 'POST',
         path: '/api/groups',
-        body: { id: g.id, name: g.name, parentId: g.parentId, icon: g.icon ?? null, color: g.color, sortKey: g.sortKey },
+        body: { id: g.id, kind: g.kind, name: g.name, parentId: g.parentId, icon: g.icon ?? null, color: g.color, sortKey: g.sortKey },
         apply: applyGroup,
       });
       return g.id;
     },
     updateGroup: (id, patch) => {
-      set((s) => ({ groups: s.groups.map((g) => (g.id === id ? { ...g, ...patch } : g)) }));
+      // moving between Groups and Projects takes the subgroups along (the server does the same)
+      set((s) => ({
+        groups: s.groups.map((g) => (g.id === id ? { ...g, ...patch } : patch.kind && g.parentId === id ? { ...g, kind: patch.kind } : g)),
+      }));
       const body = toPatch(patch, GROUP_FIELDS);
       // a half-typed name stays local until it is a valid one
       if ('name' in body && (!String(body.name ?? '').trim() || String(body.name).includes('/'))) delete body.name;
@@ -435,7 +442,7 @@ export const useData = create<DataState>()((set, get) => {
         return { kind: 'list', id: listId, itemIds: items.map((i) => i.id), message: `${n} item${n === 1 ? '' : 's'} added to ${r.title}` };
       }
 
-      const g = r.group ? (r.group.id ? { id: r.group.id, created: [] as ID[] } : ensureGroupPathLocal(r.group.path)) : null;
+      const g = r.group ? (r.group.id ? { id: r.group.id, created: [] as ID[] } : ensureGroupPathLocal(r.group.path, r.group.kind)) : null;
       const groupId = g?.id ?? null;
       const groupIds = g?.created ?? [];
       const id = uuidv7();
@@ -481,7 +488,7 @@ export function groupRefs(groups: Group[]): GroupRef[] {
     const p = g.parentId ? byId.get(g.parentId) : undefined;
     return p ? [...path(p), g.name] : [g.name];
   };
-  return groups.map((g) => ({ id: g.id, path: path(g) }));
+  return groups.map((g) => ({ id: g.id, path: path(g), kind: g.kind }));
 }
 
 export function groupPath(groups: Group[], id: ID | null | undefined): Group[] {

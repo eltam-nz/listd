@@ -1,7 +1,8 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 import { CalendarDays, CheckSquare, Trash2, X } from 'lucide-react';
 import { CaptureBar } from './CaptureBar';
-import { groupRefs, useData } from '../store';
+import { useData } from '../store';
+import { GroupOptions } from './GroupOptions';
 import { toastDeleted } from '../feedback';
 import { useUI } from '../ui';
 import { plusDays, relDay } from '../lib/dates';
@@ -27,17 +28,10 @@ export function CaptureSheet() {
 /* ------------------------------------------------------------------ detail panel */
 
 function GroupSelect({ value, onChange }: { value: ID | null; onChange: (v: ID | null) => void }) {
-  const groups = useData((s) => s.groups);
-  const refs = useMemo(() => groupRefs(groups).sort((a, b) => a.path.join('/').localeCompare(b.path.join('/'))), [groups]);
   return (
     <select value={value ?? ''} onChange={(e) => onChange(e.target.value || null)}>
       <option value="">Inbox (no group)</option>
-      {refs.map((r) => (
-        <option key={r.id} value={r.id}>
-          {'  '.repeat(r.path.length - 1)}
-          {r.path.at(-1)}
-        </option>
-      ))}
+      <GroupOptions indent />
     </select>
   );
 }
@@ -200,6 +194,7 @@ const GUIDE: [string, string, string][] = [
   ['Group', 'gr Lamp', 'Put it in a group. Matches existing groups and subgroups, including multi-word names.'],
   ['Subgroup', 'gr Lamp/Wiring', 'Slash for a path. Unknown names are created when you press Enter.'],
   ['New multi-word group', 'gr "Car Stuff"', 'Quotes for a new name with spaces.'],
+  ['Project', 'pr Website · pr Website/Copy', 'The same, for projects. Type pr in lower case: “PR” stays in the title.'],
   ['Day', 'today · tom · fri · next fri', 'A weekday always means the next one (never today).'],
   ['Relative', 'in 3 days · in 2w · +5d · next week', ''],
   ['Date', '24/12 · 24 dec · dec 24 · 2027-01-10', 'Day first. Past dates roll to next year.'],

@@ -91,8 +91,10 @@ login_guard  (username PRIMARY KEY COLLATE NOCASE /*any name tried, existing or 
               failures INTEGER DEFAULT 0, retry_at NULL, locked_at NULL)
 login_events (id, username_tried, user_id NULL, ip, outcome, at)  -- audit, kept 90 days
 
-groups       (id, workspace_id, parent_id NULL REFERENCES groups, name, icon NULL, color,
-              sort_key, created_at, updated_at, deleted_at NULL, seq)
+groups       (id, workspace_id, kind 'group'|'project', parent_id NULL REFERENCES groups,
+              name, icon NULL, color, sort_key, created_at, updated_at, deleted_at NULL, seq)
+              -- projects are groups of kind 'project' (pr in quick-add); a subgroup has its
+              -- parent's kind, and top-level names are unique per kind
 tasks        (id, workspace_id, group_id NULL, title, due_date NULL /*YYYY-MM-DD*/,
               due_time NULL /*HH:mm*/, priority 0-3, done_at NULL, notes NULL,
               sort_key, created_by, created_at, updated_at, deleted_at NULL, seq)

@@ -9,6 +9,7 @@ const opt = <T>(v: T | null): T | undefined => (v === null ? undefined : v);
 
 export const fromGroup = (g: GroupDto): Group => ({
   id: g.id,
+  kind: g.kind ?? 'group',
   name: g.name,
   icon: opt(g.icon),
   color: g.color,
@@ -68,4 +69,4 @@ export function toPatch<T extends object>(patch: Partial<T>, fields: readonly (k
 export const TASK_FIELDS = ['title', 'groupId', 'due', 'dueTime', 'priority', 'notes', 'done', 'sortKey'] as const;
 export const EVENT_FIELDS = ['title', 'groupId', 'date', 'start', 'end', 'location', 'notes'] as const;
 export const LIST_FIELDS = ['title', 'groupId', 'pinned', 'sortKey'] as const;
-export const GROUP_FIELDS = ['name', 'icon', 'color', 'parentId', 'sortKey'] as const;
+export const GROUP_FIELDS = ['kind', 'name', 'icon', 'color', 'parentId', 'sortKey'] as const;

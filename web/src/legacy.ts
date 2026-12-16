@@ -13,7 +13,7 @@ const KEY = 'listd-proto-v1';
 const BACKUP = 'listd-proto-v1-imported';
 const DISMISSED = 'listd-import-dismissed';
 
-type LegacyGroup = Omit<Group, 'sortKey'> & { order?: number };
+type LegacyGroup = Omit<Group, 'sortKey' | 'kind'> & { order?: number };
 export interface LegacyData {
   groups: LegacyGroup[];
   tasks: Task[];
@@ -78,7 +78,8 @@ export function planImport(data: LegacyData, existing: GroupDto[]) {
       groupIds.set(g.id, parentId!); // deeper than Group › Subgroup: file it under the subgroup above
       continue;
     }
-    const same = existing.find((x) => x.parentId === parentId && x.name.toLowerCase() === g.name.toLowerCase());
+    // the prototype had no projects: at the top level, only a group of that name counts
+    const same = existing.find((x) => x.parentId === parentId && (parentId || x.kind === 'group') && x.name.toLowerCase() === g.name.toLowerCase());
     if (same) {
       groupIds.set(g.id, same.id); // already on the server: file things there
       continue;

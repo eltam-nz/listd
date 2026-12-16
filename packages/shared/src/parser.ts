@@ -5,15 +5,17 @@
  * backend later (e.g. an API endpoint, email-to-inbox, or a CLI).
  *
  *   "gr Lamp complete wiring fri"  ->  task "complete wiring", group Lamp, due Friday
+ *   "pr Lamp complete wiring fri"  ->  the same, in the project Lamp
  *
  * See docs/SHORTHAND.md for the full grammar.
  */
 import { addDays, addMonths, format, startOfDay } from 'date-fns';
-import type { ID, Mode } from './types';
+import type { GroupKind, ID, Mode } from './types';
 
 export interface GroupRef {
   id: ID;
   path: string[]; // names from the root, e.g. ['Lamp', 'Wiring']
+  kind?: GroupKind; // default 'group'
 }
 
 export interface ListRef {
@@ -44,6 +46,7 @@ export interface ParsedToken {
 
 export interface ParsedGroup {
   id?: ID;
+  kind: GroupKind;
   path: string[];
   isNew: boolean;
   fromContext?: boolean;
@@ -135,14 +138,14 @@ function matchDate(t: Tok[], i: number, today: Date): Match | null {
 
   if (['today', 'tod', 'tdy', 'tonight'].includes(a)) return mk(1, today, 'Today');
   if (['tomorrow', 'tom', 'tmr', 'tmrw', 'tmw'].includes(a)) return mk(1, addDays(today, 1), 'Tomorrow');
-  if (a in WEEKDAYS) return mk(1, nextWeekday(today, WEEKDAYS[a]));
+  if (Object.hasOwn(WEEKDAYS, a)) return mk(1, nextWeekday(today, WEEKDAYS[a]));
   if (a === 'weekend' || a === 'wknd') {
     const d = today.getDay() === 6 ? today : nextWeekday(today, 6);
     return mk(1, d);
   }
   if (a === 'next' || a === 'this') {
     const b = w(1);
-    if (b in WEEKDAYS) {
+    if (Object.hasOwn(WEEKDAYS, b)) {
       const d = nextWeekday(today, WEEKDAYS[b]);
       return mk(2, a === 'next' ? addDays(d, 7) : d);
     }
@@ -178,11 +181,11 @@ function matchDate(t: Tok[], i: number, today: Date): Match | null {
   // 24dec / 24th dec / 24 december
   m = /^(\d{1,2})(?:st|nd|rd|th)?([a-z]+)?$/.exec(a);
   if (m) {
-    if (m[2] && m[2] in MONTHS) return mk(1, dayMonth(today, +m[1], MONTHS[m[2]]));
-    if (!m[2] && w(1) in MONTHS) return mk(2, dayMonth(today, +m[1], MONTHS[w(1)]));
+    if (m[2] && Object.hasOwn(MONTHS, m[2])) return mk(1, dayMonth(today, +m[1], MONTHS[m[2]]));
+    if (!m[2] && Object.hasOwn(MONTHS, w(1))) return mk(2, dayMonth(today, +m[1], MONTHS[w(1)]));
   }
   // dec 24 / dec 24th
-  if (a in MONTHS) {
+  if (Object.hasOwn(MONTHS, a)) {
     m = /^(\d{1,2})(?:st|nd|rd|th)?$/.exec(w(1));
     if (m) return mk(2, dayMonth(today, +m[1], MONTHS[a]));
   }
@@ -291,28 +294,42 @@ function matchDuration(t: Tok[], i: number): { n: number; minutes: number; label
 
 const pathKey = (p: string[]) => p.join('/').toLowerCase();
 
-function resolveGroup(path: string[], groups: GroupRef[]): ParsedGroup {
+/**
+ * `gr` targets groups, `pr` projects. "PR" in capitals is left as text ("review PR"),
+ * so `pr` must be typed in lower case; `gr` can be any case.
+ */
+export function groupKeyword(word: string): GroupKind | null {
+  if (word.toLowerCase() === 'gr') return 'group';
+  if (word === 'pr') return 'project';
+  return null;
+}
+
+export const kindOf = (g: { kind?: GroupKind }): GroupKind => g.kind ?? 'group';
+
+function resolveGroup(path: string[], groups: GroupRef[], kind: GroupKind): ParsedGroup {
   const exact = groups.find((g) => pathKey(g.path) === pathKey(path));
-  if (exact) return { id: exact.id, path: exact.path, isNew: false };
+  if (exact) return { id: exact.id, kind, path: exact.path, isNew: false };
   if (path.length === 1) {
     // bare subgroup name, e.g. "gr Wiring" -> Lamp/Wiring
     const leaf = groups.find((g) => g.path[g.path.length - 1].toLowerCase() === path[0].toLowerCase());
-    if (leaf) return { id: leaf.id, path: leaf.path, isNew: false };
+    if (leaf) return { id: leaf.id, kind, path: leaf.path, isNew: false };
   } else {
     // keep the canonical casing of any existing parent
     const parent = groups.find((g) => pathKey(g.path) === pathKey(path.slice(0, -1)));
-    if (parent) return { path: [...parent.path, path[path.length - 1]], isNew: true };
+    if (parent) return { kind, path: [...parent.path, path[path.length - 1]], isNew: true };
   }
-  return { path, isNew: true };
+  return { kind, path, isNew: true };
 }
 
 function matchGroup(
   input: string,
   t: Tok[],
   i: number,
-  groups: GroupRef[],
+  allGroups: GroupRef[],
 ): { n: number; group: ParsedGroup } | null {
-  if (t[i].low !== 'gr' || !t[i + 1]) return null;
+  const kind = groupKeyword(t[i].text.replace(/[,;.]+$/, ''));
+  if (!kind || !t[i + 1]) return null;
+  const groups = allGroups.filter((g) => kindOf(g) === kind);
   const from = t[i + 1].start;
   const rest = input.slice(from);
   const consumeTo = (endPos: number) => {
@@ -326,7 +343,7 @@ function matchGroup(
     const close = rest.indexOf('"', 1);
     if (close > 1) {
       const name = rest.slice(1, close).trim();
-      return { n: consumeTo(from + close + 1), group: resolveGroup(name.split('/'), groups) };
+      return { n: consumeTo(from + close + 1), group: resolveGroup(name.split('/'), groups, kind) };
     }
   }
 
@@ -342,12 +359,12 @@ function matchGroup(
     }
   }
   if (best) {
-    return { n: consumeTo(from + best.len), group: { id: best.g.id, path: best.g.path, isNew: false } };
+    return { n: consumeTo(from + best.len), group: { id: best.g.id, kind, path: best.g.path, isNew: false } };
   }
 
   // otherwise the next single word (which may contain "/") is a new group
   const word = t[i + 1].text.replace(/[,;]+$/, '');
-  return { n: 2, group: resolveGroup(word.split('/').filter(Boolean), groups) };
+  return { n: 2, group: resolveGroup(word.split('/').filter(Boolean), groups, kind) };
 }
 
 /* ------------------------------------------------------------------ main */
@@ -403,7 +420,7 @@ export function parseQuick(raw: string, mode: Mode, ctx: ParseContext): ParseRes
       continue;
     }
 
-    // gr <Group>
+    // gr <Group> / pr <Project>
     if (!res.group) {
       const g = matchGroup(input, t, i, ctx.groups);
       if (g) {
@@ -468,7 +485,7 @@ export function parseQuick(raw: string, mode: Mode, ctx: ParseContext): ParseRes
 
   if (!res.group && ctx.contextGroupId) {
     const g = ctx.groups.find((x) => x.id === ctx.contextGroupId);
-    if (g) res.group = { id: g.id, path: g.path, isNew: false, fromContext: true };
+    if (g) res.group = { id: g.id, kind: kindOf(g), path: g.path, isNew: false, fromContext: true };
   }
 
   if (mode === 'event') {

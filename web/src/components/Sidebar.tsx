@@ -19,7 +19,8 @@ import { useCounts, useGroupCount } from '../selectors';
 import { useLegacy } from '../legacy';
 import { signOut, useSession } from '../session';
 import { go, href, useRoute, useUI, type Route } from '../ui';
-import type { Group } from '@listd/shared/types';
+import { words } from '../lib/kinds';
+import type { Group, GroupKind } from '@listd/shared/types';
 
 const TILES: { route: Route; label: string; icon: typeof Inbox; tone: string; count: keyof ReturnType<typeof useCounts> }[] = [
   { route: { name: 'inbox' }, label: 'Inbox', icon: Inbox, tone: 'blue', count: 'inbox' },
@@ -33,13 +34,10 @@ const TILES: { route: Route; label: string; icon: typeof Inbox; tone: string; co
 export function Sidebar() {
   const route = useRoute();
   const counts = useCounts();
-  const groups = useData((s) => s.groups);
   const lists = useData((s) => s.lists);
   const setSearch = useUI((s) => s.setSearch);
   const [menu, setMenu] = useState(false);
-  const [adding, setAdding] = useState(false);
 
-  const top = groups.filter((g) => !g.parentId).sort(bySortKey);
   const pinned = lists.filter((l) => l.pinned);
 
   return (
@@ -104,22 +102,34 @@ export function Sidebar() {
           </div>
         )}
 
-        <div className="nav-section">
-          <div className="nav-section__head">
-            Groups
-            <span className="spacer" />
-            <button className="icon-btn sm" title="New group" onClick={() => setAdding(true)}>
-              <Plus size={18} />
-            </button>
-          </div>
-          {top.map((g) => (
-            <GroupNode key={g.id} group={g} all={groups} depth={0} />
-          ))}
-          {adding && <NewGroupInput parentId={null} done={() => setAdding(false)} />}
-          {!top.length && !adding && <div className="muted small pad">No groups yet. Type “gr Name …” when adding.</div>}
-        </div>
+        <GroupSection kind="group" />
+        <GroupSection kind="project" />
       </div>
     </nav>
+  );
+}
+
+/** The Groups or the Projects section: same tree, same behaviour. */
+function GroupSection({ kind }: { kind: GroupKind }) {
+  const groups = useData((s) => s.groups);
+  const [adding, setAdding] = useState(false);
+  const top = groups.filter((g) => !g.parentId && g.kind === kind).sort(bySortKey);
+  const w = words(kind);
+  return (
+    <div className="nav-section">
+      <div className="nav-section__head">
+        {w.many}
+        <span className="spacer" />
+        <button className="icon-btn sm" title={`New ${w.one}`} onClick={() => setAdding(true)}>
+          <Plus size={18} />
+        </button>
+      </div>
+      {top.map((g) => (
+        <GroupNode key={g.id} group={g} all={groups} depth={0} />
+      ))}
+      {adding && <NewGroupInput parentId={null} kind={kind} done={() => setAdding(false)} />}
+      {!top.length && !adding && <div className="muted small pad">No {w.many.toLowerCase()} yet. Type “{w.key} Name …” when adding.</div>}
+    </div>
   );
 }
 
@@ -164,15 +174,16 @@ function GroupNode({ group, all, depth }: { group: Group; all: Group[]; depth: n
   );
 }
 
-export function NewGroupInput({ parentId, done }: { parentId: string | null; done: () => void }) {
+export function NewGroupInput({ parentId, kind = 'group', done }: { parentId: string | null; kind?: GroupKind; done: () => void }) {
   const addGroup = useData((s) => s.addGroup);
+  const w = words(kind);
   const [v, setV] = useState('');
   const commit = () => {
     const name = v.trim();
     if (name) {
       // allow a leading emoji: "🚗 Car"
       const m = /^(\p{Extended_Pictographic}️?)\s*(.+)$/u.exec(name);
-      const id = m ? addGroup(m[2], parentId, m[1]) : addGroup(name, parentId);
+      const id = m ? addGroup(m[2], parentId, m[1], kind) : addGroup(name, parentId, undefined, kind);
       go({ name: 'group', id });
     }
     done();
@@ -181,7 +192,7 @@ export function NewGroupInput({ parentId, done }: { parentId: string | null; don
     <input
       className="inline-input"
       autoFocus
-      placeholder={parentId ? 'Subgroup name' : 'Group name (emoji optional)'}
+      placeholder={parentId ? `${w.Sub} name` : `${w.One} name (emoji optional)`}
       value={v}
       onChange={(e) => setV(e.target.value)}
       onBlur={commit}
@@ -221,7 +232,8 @@ function MainMenu({ close }: { close: () => void }) {
   return (
     <>
       <div className="menu-backdrop" onClick={close} />
-      <div className="menu">
+      {/* right-aligned: the sidebar clips anything past its edge */}
+      <div className="menu right">
         <button onClick={() => (setSettings(true), close())}>Settings</button>
         <button onClick={() => (setCheatsheet(true), close())}>Shorthand guide</button>
         {legacy && <button onClick={() => (useLegacy.setState({ offer: true }), go({ name: 'home' }), close())}>Import from this browser…</button>}

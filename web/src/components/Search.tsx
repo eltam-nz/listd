@@ -4,7 +4,7 @@
  * event locations, older completed tasks and past events.
  */
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
-import { CalendarDays, CheckSquare, Folder, ListChecks, Search as SearchIcon } from 'lucide-react';
+import { CalendarDays, CheckSquare, ListChecks, Search as SearchIcon } from 'lucide-react';
 import { MARK_END, MARK_START, type SearchDto } from '@listd/shared/api';
 import type { CalEvent, Task } from '@listd/shared/types';
 import { api } from '../api';
@@ -12,6 +12,8 @@ import { fromEvent, fromTask } from '../convert';
 import { relDay } from '../lib/dates';
 import { useData } from '../store';
 import { go, useUI } from '../ui';
+import { kindIcon } from './CaptureBar';
+import { words } from '../lib/kinds';
 
 interface Hit {
   key: string;
@@ -84,7 +86,7 @@ export function SearchOverlay() {
 
     // local: everything loaded whose title contains the text
     const local = {
-      groups: groups.filter((g) => hit(g.name)).map((g): Hit => ({ key: `g:${g.id}`, icon: Folder, label: g.name, sub: 'Group', act: () => go({ name: 'group', id: g.id }) })),
+      groups: groups.filter((g) => hit(g.name)).map((g): Hit => ({ key: `g:${g.id}`, icon: kindIcon(g.kind), label: g.name, sub: words(g.kind).One, act: () => go({ name: 'group', id: g.id }) })),
       lists: lists
         .filter((l) => hit(l.title) || l.items.some((i) => hit(i.text)))
         .map((l): Hit => ({ key: `l:${l.id}`, icon: ListChecks, label: l.title, sub: 'List', act: () => go({ name: 'list', id: l.id }) })),
@@ -97,7 +99,7 @@ export function SearchOverlay() {
 
     // server first (best matches, and things not loaded), then local ones it didn't have
     const fromServer = {
-      groups: server.groups.map((g): Hit => ({ key: `g:${g.id}`, icon: Folder, label: g.name, sub: 'Group', act: () => go({ name: 'group', id: g.id }) })),
+      groups: server.groups.map((g): Hit => ({ key: `g:${g.id}`, icon: kindIcon(g.kind), label: g.name, sub: words(g.kind).One, act: () => go({ name: 'group', id: g.id }) })),
       lists: server.lists.map((l): Hit => ({ key: `l:${l.id}`, icon: ListChecks, label: l.title, sub: 'List', match: l.match, act: () => go({ name: 'list', id: l.id }) })),
       tasks: server.tasks.map(({ task, match }): Hit => {
         const t = tasks.find((x) => x.id === task.id) ?? fromTask(task);
@@ -126,7 +128,7 @@ export function SearchOverlay() {
           <SearchIcon size={18} />
           <input
             autoFocus
-            placeholder="Search tasks, lists, events, groups, notes"
+            placeholder="Search tasks, lists, events, groups, projects, notes"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {

@@ -28,7 +28,7 @@ const list = (id: string, items: string[]): ListDto => ({
   items: items.map((text, n) => ({ id: `${id}-${n}`, listId: id, text, done: false, sortKey: `a${n}`, ...row })),
 });
 const boot: BootstrapDto = {
-  groups: [{ id: 'g1', parentId: null, name: 'Lamp', icon: null, color: '#3b82f6', sortKey: 'a0', ...row }],
+  groups: [{ id: 'g1', kind: 'group', parentId: null, name: 'Lamp', icon: null, color: '#3b82f6', sortKey: 'a0', ...row }],
   tasks: [task('t1', 'one'), task('t2', 'two')],
   lists: [list('l1', ['milk'])],
   events: [],

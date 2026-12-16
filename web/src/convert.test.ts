@@ -60,10 +60,16 @@ describe('prototype import', () => {
   });
 
   it('files things into groups that already exist on the server', () => {
-    const existing = [{ id: 'srv-home', name: 'home', parentId: null }] as GroupDto[];
+    const existing = [{ id: 'srv-home', kind: 'group', name: 'home', parentId: null }] as GroupDto[];
     const steps = planImport(data, existing);
     expect(steps.map((s) => s.label)).not.toContain('group “Home”');
     expect(steps.find((s) => s.label === 'group “Kitchen”')!.body.parentId).toBe('srv-home');
     expect(steps.find((s) => s.label === 'list “Groceries”')!.body.groupId).toBe('srv-home');
+  });
+
+  it('a project with the same name is not taken for the group', () => {
+    const existing = [{ id: 'srv-home', kind: 'project', name: 'Home', parentId: null }] as GroupDto[];
+    const steps = planImport(data, existing);
+    expect(steps.map((s) => s.label)).toContain('group “Home”');
   });
 });

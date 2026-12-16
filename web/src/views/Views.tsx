@@ -424,7 +424,7 @@ export function GroupView({ id }: { id: ID }) {
   const group = groups.find((g) => g.id === id);
   const subgroups = groups.filter((g) => g.parentId === id).sort(bySortKey);
   const tree = useMemo(() => groupTree(groups, id), [groups, id]);
-  if (!group) return <Empty>This group no longer exists.</Empty>;
+  if (!group) return <Empty>This group or project no longer exists.</Empty>;
 
   const own = tasks.filter((t) => t.groupId === id && !t.done).sort(byDue);
   const ev = events.filter((e) => e.groupId && tree.has(e.groupId) && e.date >= todayIso()).sort(byStart);
