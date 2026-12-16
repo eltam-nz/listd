@@ -33,7 +33,14 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export async function buildApp(config: Config, opts: AppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({
-    logger: opts.logger === false ? false : { level: config.LOG_LEVEL },
+    logger:
+      opts.logger === false
+        ? false
+        : {
+            level: config.LOG_LEVEL,
+            // method and path only: no client addresses, and what was searched for stays private
+            serializers: { req: (req) => ({ method: req.method, url: redactUrl(req.url) }) },
+          },
     // Only the web container (nginx) can reach the API; it sets X-Forwarded-Proto/-For.
     trustProxy: true,
   });
@@ -51,6 +58,12 @@ export async function buildApp(config: Config, opts: AppOptions = {}): Promise<F
   });
 
   await app.register(cookie);
+
+  // Everything here is personal data: never cached (by the browser or Cloudflare), never sniffed.
+  app.addHook('onSend', async (_req, reply) => {
+    if (!reply.hasHeader('cache-control')) reply.header('cache-control', 'no-store');
+    reply.header('x-content-type-options', 'nosniff');
+  });
 
   app.setNotFoundHandler((req, reply) =>
     sendProblem(reply, { status: 404, title: 'Not Found', detail: `No route for ${req.method} ${req.url}` }),
@@ -125,3 +138,6 @@ export async function buildApp(config: Config, opts: AppOptions = {}): Promise<F
 
   return app;
 }
+
+/** Hides search text in logged URLs: /api/search?q=… */
+export const redactUrl = (url: string) => url.replace(/([?&]q=)[^&]*/g, '$1…');

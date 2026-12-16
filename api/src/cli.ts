@@ -81,7 +81,18 @@ function requireUser(db: DB, username: string | undefined) {
 
 class UsageError extends Error {}
 
-const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '-');
+/** A time for people, in the server's timezone (LISTD_DEFAULT_TZ). */
+function timeIn(timeZone: string) {
+  return (iso: string | Date | null | undefined) => {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    try {
+      return d.toLocaleString('en-GB', { timeZone, dateStyle: 'medium', timeStyle: 'medium' });
+    } catch {
+      return d.toISOString();
+    }
+  };
+}
 
 export { UsageError };
 
@@ -105,6 +116,7 @@ export async function run(
   const [cmd, arg, ...rest] = argv;
   const { db } = deps;
   const ask = deps.ask ?? askTerminal;
+  const fmt = timeIn(deps.defaultTimezone);
   const needSecret = () => {
     if (!deps.secret) throw new UsageError('LISTD_SECRET is not set in this container.');
     return deps.secret;
@@ -193,15 +205,7 @@ export async function run(
     case 'backups': {
       const files = await listBackups(deps.dataDir);
       if (!files.length) console.log('No backups yet. The first nightly one is made at LISTD_BACKUP_TIME (03:30 unless set).');
-      // in LISTD_DEFAULT_TZ, like the dates in the names
-      const when = (d: Date) => {
-        try {
-          return d.toLocaleString('en-GB', { timeZone: deps.defaultTimezone, dateStyle: 'medium', timeStyle: 'short' });
-        } catch {
-          return d.toISOString();
-        }
-      };
-      for (const f of files) console.log(`${f.name.padEnd(44)} ${size(f.bytes).padStart(9)}   ${when(f.modified)}`);
+      for (const f of files) console.log(`${f.name.padEnd(44)} ${size(f.bytes).padStart(9)}   ${fmt(f.modified)}`);
       return 0;
     }
 

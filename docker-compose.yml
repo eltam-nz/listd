@@ -2,24 +2,41 @@
 #   docker compose up --build        -> http://localhost:8080
 # In Portainer: Stacks > Add stack > Repository, compose path docker-compose.yml.
 # Only the web container publishes a port; it serves the app and proxies /api to the api container.
+# Both run as unprivileged users with a read-only filesystem; the api writes only to its volume.
+# See docs/DEPLOY.md for Portainer and the Cloudflare tunnel.
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
 services:
   web:
     build:
       context: .
       dockerfile: web/Dockerfile
     image: listd-web:dev
+    <<: *hardening
     ports:
-      - "${LISTD_PORT:-8080}:80"
+      # LISTD_PORT=127.0.0.1:8080 keeps it off the LAN (tunnel option 2 in docs/DEPLOY.md)
+      - "${LISTD_PORT:-8080}:8080"
     depends_on:
       api:
         condition: service_healthy
-    restart: unless-stopped
 
   api:
     build:
       context: .
       dockerfile: api/Dockerfile
     image: listd-api:dev
+    # restart: unless-stopped is also how `listd restore` restarts it
+    <<: *hardening
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # Required. Signs PINs and sessions; keep it safe and never change it (PINs stop working).
@@ -37,7 +54,6 @@ services:
       LISTD_BACKUP_TIME: ${LISTD_BACKUP_TIME:-03:30}
     volumes:
       - listd-data:/data
-    restart: unless-stopped
 
 volumes:
   listd-data:

@@ -96,7 +96,8 @@ export async function contentRoutes(app: FastifyInstance, deps: { db: DB; clock:
 
   /* ---------------------------------------------------------------- sync and search */
 
-  app.get('/api/sync', async (req) => changesSince(db, ws(req), SyncQuery.parse(req.query).since));
+  // every open device asks once a minute: only problems are logged
+  app.get('/api/sync', { logLevel: 'warn' }, async (req) => changesSince(db, ws(req), SyncQuery.parse(req.query).since));
   app.get('/api/search', async (req) => search(db, ws(req), SearchQuery.parse(req.query).q));
 
   /* ---------------------------------------------------------------- export and import */

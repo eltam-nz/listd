@@ -6,9 +6,11 @@ To-do list, project manager and task manager, built for low-friction personal or
 in step. The backend is built in milestones: **B1** (project structure, API container,
 `/api` proxy), **B2** (accounts and sign-in), **B3** (the API for groups, tasks, lists,
 events and quick-add), **B4** (the app switched to the server, sign-in and setup screens,
-Settings, import of prototype data) and **B5** (sync between devices, full-text search,
-export and import, nightly backups) are done. B6 is hardening for daily use.
-See [docs/PLAN.md](docs/PLAN.md) and [docs/BACKEND.md](docs/BACKEND.md).
+Settings, import of prototype data), **B5** (sync between devices, full-text search,
+export and import, nightly backups) and **B6** (hardening: security headers, unprivileged
+read-only containers, a per-network sign-in limit, deployment guide) are done.
+See [docs/PLAN.md](docs/PLAN.md), [docs/BACKEND.md](docs/BACKEND.md) and, for Portainer and
+the Cloudflare tunnel, [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Run it
 
@@ -20,13 +22,14 @@ export LISTD_SECRET=$(openssl rand -hex 32)   # keep this value; see below
 docker compose up --build
 ```
 
-Then open http://localhost:8080. To use a different port, set `LISTD_PORT=9000`.
+Then open http://localhost:8080. To use a different port, set `LISTD_PORT=9000`
+(`LISTD_PORT=127.0.0.1:8080` keeps it off the LAN).
 
 The stack has two containers:
 
 | Service | What it does |
 |---------|--------------|
-| `web` | nginx: serves the app and forwards `/api/*` to `api`. The only published port |
+| `web` | nginx on port 8080: serves the app, adds the security headers and forwards `/api/*` to `api`. The only published port |
 | `api` | Node API on port 3000 inside the stack, with its data in the `listd-data` volume |
 
 To check the server, open ☰ in the app (it shows "Server 0.2.0 · connected"), or
@@ -80,10 +83,14 @@ for one last try; if that is wrong too, sign-in for that username locks until yo
 unlock it from the console. Devices that are already signed in keep working.
 Obvious PINs (`111111`, `123456`, `121212`, common choices) are refused.
 
+Separately, 20 wrong PINs or setup codes from one network address within an hour
+(whatever the usernames) pause sign-in from that address for the rest of the hour.
+Restarting the api container clears this.
+
 ### Admin console
 
 In Portainer: **Containers ▸ the api container ▸ Console ▸ Connect** (`/bin/sh`). From
-the host: `docker compose exec api listd …`.
+the host: `docker compose exec api listd …`. Times are shown in `LISTD_DEFAULT_TZ`.
 
 | Command | Does |
 |---------|------|
@@ -121,15 +128,16 @@ apps reload by themselves. The `listd-data` volume holds both the database and i
 backups, so for protection against losing the disk, copy `/data/backups` elsewhere too,
 or keep an Export file.
 
-### Portainer
+### Portainer and the tunnel
 
-Stacks ▸ Add stack ▸ Repository, branch `working`, compose path `docker-compose.yml`.
-To update, use **Pull and redeploy** with **Re-pull image and redeploy** turned on.
+Stacks ▸ Add stack ▸ Repository, reference `refs/heads/working`, compose path
+`docker-compose.yml`, with `LISTD_SECRET` under **Environment variables**. To update,
+use **Pull and redeploy** with **Re-pull image and redeploy** on.
 
-Add `LISTD_SECRET` under **Environment variables** before deploying. The other
-optional settings (`LISTD_ADMIN_*`, `LISTD_SESSION_DAYS`, `LISTD_DEFAULT_TZ`,
-`LISTD_BACKUP_KEEP`, `LISTD_BACKUP_TIME`) are listed
-in [docs/BACKEND.md](docs/BACKEND.md#configuration).
+[docs/DEPLOY.md](docs/DEPLOY.md) has the full steps: both ways of connecting your
+existing cloudflared tunnel (through port 8080, or over a shared Docker network with
+`docker-compose.tunnel.yml`), the Cloudflare settings to leave off, copying backups off
+the server, and troubleshooting.
 
 ## Develop
 

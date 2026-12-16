@@ -1,6 +1,6 @@
 # listd — backend plan (phase 2)
 
-Status: **B5 done**: devices stay in step through `/api/sync`; full-text search on FTS5; JSON export and import; nightly backups with a console restore. B6 (hardening) is still a plan.
+Status: **B6 done; phase 2 built.** Its last check, daily use on your Portainer stack through the tunnel, happens on your side. Devices stay in step through `/api/sync`; full-text search on FTS5; JSON export and import; nightly backups with a console restore; security headers, unprivileged read-only containers and a per-network sign-in limit. Deployment steps are in [DEPLOY.md](DEPLOY.md).
 
 ## Goals and constraints
 
@@ -178,8 +178,8 @@ email is sent, so **no SMTP is needed**.
 
 The API image includes a `listd` command. In Portainer, open **Containers ▸
 listd-api ▸ Console ▸ Connect** (`/bin/sh`) and run it there. From the host,
-`docker exec -it <api container> listd …` works too. Times are shown in the
-container's timezone (UTC unless you set `TZ`).
+`docker exec -it <api container> listd …` works too. Times are shown in
+`LISTD_DEFAULT_TZ`.
 
 | Command | Does |
 |---------|------|
@@ -406,7 +406,7 @@ stack doesn't include cloudflared.
 services:
   web:                       # nginx: SPA + /api reverse proxy
     build: { context: ., dockerfile: web/Dockerfile }
-    ports: ["${LISTD_PORT:-8080}:80"]
+    ports: ["${LISTD_PORT:-8080}:8080"]   # nginx runs unprivileged, so 8080 inside too
     depends_on: { api: { condition: service_healthy } }
   api:
     build: { context: ., dockerfile: api/Dockerfile }
@@ -426,11 +426,13 @@ tunnel ▸ Public hostnames, add for example `listd.yourdomain` with one of thes
 
 1. **`http://<docker-host-LAN-IP>:8080`.** This works with any cloudflared setup and
    needs no change to either stack. The default compose file does this.
-2. **`http://listd-web:80` over a shared Docker network.** If your cloudflared stack
-   already uses a named network (often the case when it serves other stacks), add it
-   to listd's `web` service as an external network with the alias `listd-web`, and
-   remove the `ports:` line if you don't want LAN access. Traffic then stays inside
-   Docker. The README will include the snippet.
+2. **`http://listd-web:8080` over a shared Docker network.** `docker-compose.tunnel.yml`
+   (added in Portainer as an "Additional path") puts the `web` service on the network
+   named by `LISTD_TUNNEL_NETWORK` with the alias `listd-web`. Traffic then stays inside
+   Docker, and `LISTD_PORT=127.0.0.1:8080` keeps listd off the LAN.
+
+Step-by-step instructions, the Cloudflare settings and troubleshooting are in
+[DEPLOY.md](DEPLOY.md).
 
 Other details:
 
@@ -440,6 +442,30 @@ Other details:
 - The API runs migrations at startup in one transaction and refuses to start if they
   fail. It runs as a non-root user; the image is about 270 MB on disk, most of it the Node base image.
 - **Backups:** see below.
+
+### Hardening
+
+- **Containers:** both run as unprivileged users (`nginx`, `node`) with a read-only root
+  filesystem, a 64 MB `/tmp` tmpfs, all capabilities dropped and `no-new-privileges`.
+  The API writes only to `/data`. `restart: unless-stopped`; logs rotate at 3 × 10 MB.
+- **Headers** (nginx, on every response): a strict Content-Security-Policy (only the
+  app's own scripts, styles, fonts and connections; no framing, no `<base>`, no
+  plugins), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, a Permissions-Policy turning off camera, microphone,
+  location, payment and USB, same-origin COOP and CORP, `X-Robots-Tag: noindex`, and
+  HSTS for 180 days when the request came over HTTPS. `server_tokens off`.
+- **Caching:** hashed assets are `immutable` for a year; `index.html` is `no-cache`;
+  every API reply is `no-store` unless it sets its own `Cache-Control`.
+- **Request size:** 1 MB through nginx, 50 MB for `/api/import`.
+- **Sign-in throttle per network address,** in addition to the per-username lockout: 20
+  wrong PINs or setup codes from one address (from `CF-Connecting-IP`, else the peer)
+  within an hour answer 429 until the hour is up. It is held in memory (at most
+  10,000 addresses) and clears when the API restarts. It stops someone cycling
+  through usernames; the per-username lockout still protects each account. Through the
+  tunnel Cloudflare sets `CF-Connecting-IP` itself; on the LAN it can be forged, which
+  is acceptable for a home network.
+- **Logs:** search terms are replaced by `…` in request logs; `/api/health` and
+  `/api/sync` (polled) are logged only on warnings.
 
 ### Backups
 
@@ -472,7 +498,8 @@ somewhere other than the backups. The JSON export is the portable option.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `LISTD_SECRET` | **required** | Server secret used to hash PINs and keep sessions (`openssl rand -hex 32`, at least 32 characters). Changing it invalidates every PIN. Without it the API runs in `needs-config` mode |
-| `LISTD_PORT` | `8080` | Host port for the web container (LAN access and option 1 of the tunnel) |
+| `LISTD_PORT` | `8080` | Host port for the web container (LAN access and option 1 of the tunnel); `127.0.0.1:8080` keeps it off the LAN |
+| `LISTD_TUNNEL_NETWORK` | unset | Only with `docker-compose.tunnel.yml`: the cloudflared stack's Docker network |
 | `LISTD_DATA_DIR` | `/data` | SQLite file and backups |
 | `LISTD_ADMIN_USERNAME` / `LISTD_ADMIN_EMAIL` / `LISTD_ADMIN_PIN` | unset | Unattended first-run account |
 | `LISTD_SESSION_DAYS` | `90` | Session lifetime |
@@ -509,7 +536,7 @@ somewhere other than the backups. The JSON export is the portable option.
 | B3 ✅ | CRUD for groups, tasks, lists and items, events; `/api/bootstrap`; `/api/capture`; restore | API tests pass, including capture parity |
 | B4 ✅ | Front end on the API: login and setup screens, optimistic store, error toasts, import of prototype data | The prototype's workflows all work against the server, on desktop and mobile |
 | B5 ✅ | `/api/sync` with focus, online and interval polling; search on FTS5; export and import; nightly backups | Two devices converge; a backup restores cleanly |
-| B6 | Hardening: security headers, non-root images, Settings ▸ Sessions, README notes for Portainer, the admin console commands and both tunnel options | Running on your Portainer stack through your existing tunnel, in daily use |
+| B6 ✅ | Hardening: security headers, non-root images, Settings ▸ Sessions, README notes for Portainer, the admin console commands and both tunnel options | Running on your Portainer stack through your existing tunnel, in daily use |
 
 ## Decisions
 
@@ -524,4 +551,4 @@ somewhere other than the backups. The JSON export is the portable option.
 
 ## Open questions
 
-None blocking. Pick the tunnel connection option when deploying; option 1 works with no changes.
+None blocking. Pick the tunnel connection option when deploying ([DEPLOY.md](DEPLOY.md)); option 1 works with no changes.

@@ -22,6 +22,7 @@ import { hashPin, verifyPin, type ScryptParams } from './crypto';
 import { FREE_ATTEMPTS, MAX_ATTEMPTS, reserveAttempt, settleAttempt } from './guard';
 import { createSession, deviceNameFrom, listSessions, revokeAllSessions, revokeSession, touchSession } from './sessions';
 import type { SetupCode } from './setup';
+import { IpThrottle } from './throttle';
 
 export const SESSION_COOKIE = 'listd_session';
 
@@ -66,6 +67,20 @@ export async function authRoutes(app: FastifyInstance, deps: AuthDeps) {
   const dummy = () => (dummyHash ??= hashPin(secret(), '000000', deps.scrypt));
 
   const clientIp = (req: FastifyRequest) => (req.headers['cf-connecting-ip'] as string | undefined) ?? req.ip;
+
+  const throttle = new IpThrottle();
+  /** Sends a 429 if this address has failed too often lately; true if it did. */
+  const ipBlocked = (req: FastifyRequest, reply: FastifyReply) => {
+    const until = throttle.blockedUntil(clientIp(req), clock());
+    if (!until) return false;
+    void sendProblem(reply, {
+      status: 429,
+      title: 'Too Many Attempts',
+      detail: 'Too many failed sign-ins from this network. Wait a while, then try again.',
+      extra: { retryAt: until.toISOString(), network: true },
+    });
+    return true;
+  };
 
   const setCookie = (req: FastifyRequest, reply: FastifyReply, token: string) =>
     reply.setCookie(SESSION_COOKIE, token, {
@@ -143,7 +158,9 @@ export async function authRoutes(app: FastifyInstance, deps: AuthDeps) {
   app.post('/api/setup', { config: { public: true } }, async (req, reply) => {
     if (countUsers(db) > 0) return sendProblem(reply, { status: 409, title: 'Conflict', detail: 'Setup is already complete.' });
     const body = SetupBody.parse(req.body);
+    if (ipBlocked(req, reply)) return reply;
     if (!deps.setup.check(body.code)) {
+      throttle.fail(clientIp(req), clock());
       return sendProblem(reply, { status: 403, title: 'Forbidden', detail: 'Wrong setup code. It’s printed in the api container’s log.' });
     }
     const user = await createAccount(db, body, { secret: secret(), defaultTimezone: config.LISTD_DEFAULT_TZ, scrypt: deps.scrypt });
@@ -159,6 +176,11 @@ export async function authRoutes(app: FastifyInstance, deps: AuthDeps) {
 
   app.post('/api/auth/login', { config: { public: true } }, async (req, reply) => {
     const { username, pin } = LoginBody.parse(req.body);
+    // checked first, so a blocked address uses up nobody's tries
+    if (ipBlocked(req, reply)) {
+      logEvent(req, username, null, 'wait');
+      return reply;
+    }
     const reservation = reserveAttempt(db, username, clock());
 
     if (!reservation.ok && reservation.reason === 'locked') {
@@ -190,6 +212,7 @@ export async function authRoutes(app: FastifyInstance, deps: AuthDeps) {
       return me(user.id, defaultWorkspaceId(db, user.id)!);
     }
 
+    throttle.fail(clientIp(req), clock());
     if (settled.locked) {
       logEvent(req, username, user?.id ?? null, 'lock');
       req.log.warn({ username: username.toLowerCase(), ip: clientIp(req) }, 'sign-in locked after too many wrong PINs');

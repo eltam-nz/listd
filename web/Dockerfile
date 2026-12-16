@@ -12,9 +12,14 @@ COPY packages/shared packages/shared
 COPY web web
 RUN npm test -w packages/shared -w web && npm run typecheck -w web && npm run build -w web
 
-# ---- serve it ----
+# ---- serve it: nginx as the unprivileged "nginx" user on port 8080 ----
 FROM nginx:1.27-alpine
-COPY web/nginx.conf /etc/nginx/conf.d/default.conf
+RUN rm -f /etc/nginx/conf.d/default.conf
+COPY web/nginx.conf /etc/nginx/nginx.conf
+COPY web/listd-headers.conf /etc/nginx/listd-headers.conf
 COPY --from=build /repo/web/dist /usr/share/nginx/html
-EXPOSE 80
-HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO /dev/null http://127.0.0.1/ || exit 1
+USER nginx
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO /dev/null http://127.0.0.1:8080/ || exit 1
+# nginx directly: the image's entrypoint scripts rewrite config files, which needs root
+ENTRYPOINT ["nginx", "-g", "daemon off;"]
