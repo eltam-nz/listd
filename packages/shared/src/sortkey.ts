@@ -9,6 +9,8 @@ export const keyAfter = (last: string | null | undefined) => generateKeyBetween(
 export const keyBefore = (first: string | null | undefined) => generateKeyBetween(null, first ?? null);
 export const keyBetween = (a: string | null | undefined, b: string | null | undefined) => generateKeyBetween(a ?? null, b ?? null);
 export const keysAfter = (last: string | null | undefined, n: number) => generateNKeysBetween(last ?? null, null, n);
+export const keysBetween = (a: string | null | undefined, b: string | null | undefined, n: number) =>
+  generateNKeysBetween(a ?? null, b ?? null, n);
 
 export function isSortKey(key: string) {
   if (!/^[0-9A-Za-z]{2,64}$/.test(key)) return false;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { addDays, format } from 'date-fns';
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { CaptureBar } from '../components/CaptureBar';
@@ -517,6 +517,12 @@ export function ListView({ id }: { id: ID }) {
   const { addListItems, toggleListItem, updateListItem, deleteListItem, clearDoneListItems } = useData();
   const [v, setV] = useState('');
   const addRef = useRef<HTMLInputElement>(null);
+  // Enter on an item opens the add row just below it (null: at the end of the list)
+  const [insertAfter, setInsertAfter] = useState<ID | null>(null);
+  const [focusAdd, setFocusAdd] = useState(0);
+  useLayoutEffect(() => {
+    if (focusAdd) addRef.current?.focus();
+  }, [focusAdd, insertAfter]);
   const focusListId = useUI((s) => s.focusListId);
   useEffect(() => {
     // opened from quick-add with no items: go straight to adding items
@@ -528,36 +534,68 @@ export function ListView({ id }: { id: ID }) {
   if (!list) return <Empty>This list no longer exists.</Empty>;
   const open = list.items.filter((i) => !i.done);
   const done = list.items.filter((i) => i.done);
+  const after = insertAfter && open.some((i) => i.id === insertAfter) ? insertAfter : null;
   const add = () => {
     const items = v.split(',').map((s) => s.trim()).filter(Boolean);
-    if (items.length) addListItems(id, items);
+    if (items.length) {
+      const ids = addListItems(id, items, after);
+      // keep typing below what was just added
+      if (after) setInsertAfter(ids.at(-1)!);
+    }
     setV('');
+  };
+  const newItemBelow = (itemId: ID) => {
+    setInsertAfter(open.at(-1)?.id === itemId ? null : itemId);
+    setFocusAdd((n) => n + 1);
   };
   const item = (i: (typeof list.items)[number]) => (
     <div key={i.id} className={`row list-item ${i.done ? 'done' : ''}`}>
       <button className={`check square ${i.done ? 'on' : ''}`} onClick={() => toggleListItem(id, i.id)} aria-label="Toggle">
         ✓
       </button>
-      <input className="row__edit" value={i.text} onChange={(e) => updateListItem(id, i.id, e.target.value)} />
+      <input
+        className="row__edit"
+        value={i.text}
+        enterKeyHint="next"
+        onChange={(e) => updateListItem(id, i.id, e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && !i.done) {
+            e.preventDefault();
+            newItemBelow(i.id);
+          }
+        }}
+      />
       <button className="icon-btn sm ghost" onClick={() => deleteListItem(id, i.id)} aria-label="Remove">
         ×
       </button>
     </div>
   );
+  const addRow = (
+    <div key="add" className="row add-item">
+      <Plus size={15} className="muted" />
+      <input
+        ref={addRef}
+        placeholder={after ? 'New item' : 'Add item — commas add several'}
+        value={v}
+        enterKeyHint="next"
+        onChange={(e) => setV(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) add();
+          if (e.key === 'Escape') (setInsertAfter(null), setV(''));
+        }}
+        onBlur={() =>
+          // back to the end of the list once you've left it empty (it may just be moving)
+          setTimeout(() => {
+            if (document.activeElement !== addRef.current && !addRef.current?.value) setInsertAfter(null);
+          }, 0)
+        }
+      />
+    </div>
+  );
   return (
     <div className="view list-view">
       <div className="card">
-        {open.map(item)}
-        <div className="row add-item">
-          <Plus size={15} className="muted" />
-          <input
-            ref={addRef}
-            placeholder="Add item — commas add several"
-            value={v}
-            onChange={(e) => setV(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && add()}
-          />
-        </div>
+        {[...open.flatMap((i) => (i.id === after ? [item(i), addRow] : [item(i)])), ...(after ? [] : [addRow])]}
       </div>
       {done.length > 0 && (
         <Section

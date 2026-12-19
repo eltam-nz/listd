@@ -70,6 +70,11 @@ unattended setup (remove `LISTD_ADMIN_PIN` afterwards).
   for specific projects as opposed to general areas. Quick-add uses `gr Name` for a group
   and `pr Name` for a project. A group's **⋯** menu has **Move to Projects** (and back),
   which takes its subgroups along.
+- **Lists:** Enter in an item opens a new item right below it, so you can keep typing
+  down the list; leave it empty to go back to adding at the end.
+- **On a phone:** in Safari, Share ▸ **Add to Home Screen** installs it as an app with its
+  own icon, without zooming or sideways scrolling. If you added it before the icon
+  existed, remove it from the home screen and add it again: iOS keeps the old icon.
 - **Search** (the magnifier at the top of the sidebar, or `Ctrl K`): titles, notes, list items and event locations, including
   completed tasks and past events. Words match from their start, in any order
   (`mil oat` finds "oat milk").

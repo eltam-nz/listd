@@ -9,7 +9,7 @@ import type { BootstrapDto, CaptureResponse, EventDto, GroupDto, ListDto, ListIt
 import { colorForNewGroup } from '@listd/shared/colors';
 import { uuidv7 } from '@listd/shared/ids';
 import type { GroupRef, ParseResult } from '@listd/shared/parser';
-import { keyAfter } from '@listd/shared/sortkey';
+import { keyAfter, keysBetween } from '@listd/shared/sortkey';
 import type { CalEvent, Group, GroupKind, ID, List, ListItem, Mode, Task } from '@listd/shared/types';
 import { api } from './api';
 import {
@@ -82,7 +82,8 @@ interface DataState {
   addList: (l: Partial<List> & { title: string }) => ID;
   updateList: (id: ID, patch: Partial<List>) => void;
   deleteList: (id: ID) => void;
-  addListItems: (listId: ID, texts: string[]) => ID[];
+  /** Adds items at the end, or right after `afterId`. */
+  addListItems: (listId: ID, texts: string[], afterId?: ID | null) => ID[];
   toggleListItem: (listId: ID, itemId: ID) => void;
   updateListItem: (listId: ID, itemId: ID, text: string) => void;
   deleteListItem: (listId: ID, itemId: ID) => void;
@@ -342,15 +343,26 @@ export const useData = create<DataState>()((set, get) => {
       set((s) => ({ lists: s.lists.filter((l) => l.id !== id) }));
       outbox.push({ key: `list:${id}`, method: 'DELETE', path: `/api/lists/${id}` });
     },
-    addListItems: (listId, texts) => {
-      const items = texts.map((text) => ({ id: uuidv7(), text, done: false }));
-      editList(listId, (xs) => [...xs, ...items]);
+    addListItems: (listId, texts, afterId) => {
+      const current = get().lists.find((l) => l.id === listId)?.items ?? [];
+      const at = afterId ? current.findIndex((i) => i.id === afterId) : -1;
+      // between that item and the next one, once both have their keys from the server
+      let keys: (string | undefined)[] = [];
+      if (at >= 0 && current[at].sortKey && (at === current.length - 1 || current[at + 1].sortKey)) {
+        try {
+          keys = keysBetween(current[at].sortKey, current[at + 1]?.sortKey, texts.length);
+        } catch {
+          keys = []; // keys out of order after a clash: add at the end instead
+        }
+      }
+      const items: ListItem[] = texts.map((text, n) => ({ id: uuidv7(), text, done: false, sortKey: keys[n] }));
+      editList(listId, (xs) => (keys.length ? [...xs.slice(0, at + 1), ...items, ...xs.slice(at + 1)] : [...xs, ...items]));
       items.forEach((i) => unconfirmed.add(i.id));
       outbox.push({
         key: `items:${items[0]?.id}`,
         method: 'POST',
         path: `/api/lists/${listId}/items`,
-        body: { items: items.map((i) => ({ id: i.id, text: i.text })) },
+        body: { items: items.map((i) => ({ id: i.id, text: i.text, ...(i.sortKey && { sortKey: i.sortKey }) })) },
         done: (r) => {
           confirm(items.map((i) => i.id));
           applyItems(listId, (r as { added: ListItemDto[] }).added);

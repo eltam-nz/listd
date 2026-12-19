@@ -4,21 +4,35 @@ import { dayDiff, fmtTime, fmtTimeShort, relDay } from '../lib/dates';
 import { go, useUI } from '../ui';
 import type { CalEvent, ID, List, Task } from '@listd/shared/types';
 
-export function GroupTag({ id, compact }: { id: ID | null; compact?: boolean }) {
+/** The group a row is in; opens the group. `inLink`: it sits inside another link (a list card), so it can't be an <a> itself. */
+export function GroupTag({ id, compact, inLink }: { id: ID | null; compact?: boolean; inLink?: boolean }) {
   const groups = useData((s) => s.groups);
   if (!id) return null;
   const path = groupPath(groups, id);
   if (!path.length) return null;
   const leaf = path[path.length - 1];
-  return (
-    <a
-      className="group-tag"
-      href={`#/group/${leaf.id}`}
-      onClick={(e) => e.stopPropagation()}
-      style={{ '--c': leaf.color } as React.CSSProperties}
-    >
+  const style = { '--c': leaf.color } as React.CSSProperties;
+  const label = (
+    <>
       <span className="dot" />
       {compact ? leaf.name : path.map((g) => g.name).join(' › ')}
+    </>
+  );
+  if (inLink) {
+    return (
+      <span
+        className="group-tag"
+        role="link"
+        style={style}
+        onClick={(e) => (e.preventDefault(), e.stopPropagation(), go({ name: 'group', id: leaf.id }))}
+      >
+        {label}
+      </span>
+    );
+  }
+  return (
+    <a className="group-tag" href={`#/group/${leaf.id}`} onClick={(e) => e.stopPropagation()} style={style}>
+      {label}
     </a>
   );
 }
@@ -113,7 +127,7 @@ export function ListCard({ list, hideGroup }: { list: List; hideGroup?: boolean 
       </ul>
       {!hideGroup && list.groupId && (
         <div className="list-card__foot">
-          <GroupTag id={list.groupId} compact />
+          <GroupTag id={list.groupId} compact inLink />
         </div>
       )}
     </a>

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Home-screen icon: full-bleed square (iOS and Android round the corners themselves).
+       The mark stays inside the central 80% so it also works as a maskable icon.
+       The PNGs next to it are rendered from this file. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b2b33"/>
+      <stop offset="1" stop-color="#16161a"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <g transform="translate(256 256)">
+    <rect x="-150" y="-118" width="66" height="66" rx="18" fill="#5bb974"/>
+    <path d="M-133 -86 l13 13 l25 -27" fill="none" stroke="#16161a" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="-56" y="-100" width="206" height="30" rx="15" fill="#e6e6ea" opacity=".5"/>
+    <rect x="-150" y="-33" width="66" height="66" rx="18" fill="#4a8fe7"/>
+    <rect x="-56" y="-15" width="160" height="30" rx="15" fill="#e6e6ea"/>
+    <rect x="-150" y="52" width="66" height="66" rx="18" fill="#a46ee0"/>
+    <rect x="-56" y="70" width="184" height="30" rx="15" fill="#e6e6ea"/>
+  </g>
+</svg>
