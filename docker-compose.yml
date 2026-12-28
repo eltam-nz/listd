@@ -1,0 +1,61 @@
+# listd
+#   docker compose up --build        -> http://localhost:5478
+# In Portainer: Stacks > Add stack > Repository, compose path docker-compose.yml.
+# Only the web container publishes a port; it serves the app and proxies /api to the api container.
+# Both run as unprivileged users with a read-only filesystem; the api writes only to its volume.
+# See docs/DEPLOY.md for Portainer and the Cloudflare tunnel; for a cloudflared container on
+# the shared "proxy" network, add docker-compose.shared-tunnel.yml (Portainer: Additional paths).
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    # built from this repository, never pulled from a registry
+    pull_policy: build
+    <<: *hardening
+    ports:
+      # LISTD_PORT=127.0.0.1:5478 keeps it off the LAN (with tunnel option 1 in docs/DEPLOY.md)
+      - "${LISTD_PORT:-5478}:5478"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    pull_policy: build
+    # restart: unless-stopped is also how `listd restore` restarts it
+    <<: *hardening
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Required. Signs PINs and sessions; keep it safe and never change it (PINs stop working).
+      # Generate with: openssl rand -hex 32
+      LISTD_SECRET: ${LISTD_SECRET:-}
+      # Optional: create the first account unattended instead of using the setup code in the log.
+      LISTD_ADMIN_USERNAME: ${LISTD_ADMIN_USERNAME:-}
+      LISTD_ADMIN_EMAIL: ${LISTD_ADMIN_EMAIL:-}
+      LISTD_ADMIN_PIN: ${LISTD_ADMIN_PIN:-}
+      LISTD_SESSION_DAYS: ${LISTD_SESSION_DAYS:-90}
+      # Fallback when a browser doesn't report its timezone
+      LISTD_DEFAULT_TZ: ${LISTD_DEFAULT_TZ:-Pacific/Auckland}
+      # Nightly backups into the data volume (/data/backups): how many to keep (0 = off), and when
+      LISTD_BACKUP_KEEP: ${LISTD_BACKUP_KEEP:-14}
+      LISTD_BACKUP_TIME: ${LISTD_BACKUP_TIME:-03:30}
+    volumes:
+      - listd-data:/data
+
+volumes:
+  listd-data:
