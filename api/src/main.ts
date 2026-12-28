@@ -1,5 +1,5 @@
+import { waitingAccounts } from './auth/people';
 import { applyPendingRestore, NightlyBackup } from './backup';
-import { firstRun } from './bootstrap';
 import { loadConfig } from './config';
 import { ensureDataDir } from './datadir';
 import { buildApp } from './server';
@@ -20,8 +20,15 @@ if (restore && 'restored' in restore) {
 const backups = new NightlyBackup(app.listd.db.$client, config, app.log);
 backups.start();
 
-if (!config.LISTD_SECRET) {
-  app.log.error('LISTD_SECRET is not set. Sign-in is disabled until it is. Generate one with: openssl rand -hex 32');
+// Accounts from before Eltam are claimed when their person first signs in (by the same
+// username, or ELTAM_LINK). Until then they're listed here, so it's clear who still has to.
+const waiting = waitingAccounts(app.listd.db);
+if (waiting.length) {
+  app.log.warn(
+    { usernames: waiting.map((w) => w.username) },
+    `${waiting.length} account${waiting.length === 1 ? '' : 's'} from before Eltam still waiting for their person to sign in: ${waiting.map((w) => w.username).join(', ')}. ` +
+      'Each goes to the Eltam user with the same username, or as ELTAM_LINK says.',
+  );
 }
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
@@ -35,4 +42,3 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 
 await app.listen({ port: config.PORT, host: config.HOST });
 app.log.info({ version: VERSION, dataDir: config.LISTD_DATA_DIR }, 'listd api ready');
-await firstRun(app);

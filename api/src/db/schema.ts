@@ -21,13 +21,23 @@ const timestamps = {
 
 /* ------------------------------------------------------------------ accounts */
 
+/**
+ * A person. Accounts live in Eltam (sign-in is Eltam's username and PIN); `eltam_id` links
+ * this row to the Eltam user, and everything here keeps pointing at `id`. Accounts from
+ * before Eltam have no `eltam_id` until their person first signs in (auth/people.ts).
+ */
 export const users = sqliteTable(
   'users',
   {
     id: text('id').primaryKey(),
+    /** Eltam's permanent user id; null only for an account from before Eltam, not yet claimed. */
+    eltamId: text('eltam_id'),
+    /** Copied from Eltam at each sign-in. */
     username: text('username').notNull(),
+    /** No longer used: kept (filled with a placeholder) until it is dropped in a later change. */
     email: text('email').notNull(),
     displayName: text('display_name').notNull(),
+    /** The old PIN login's hash, emptied when Eltam took over; dropped in a later change. */
     pinHash: text('pin_hash').notNull(),
     timezone: text('timezone').notNull(),
     /** Settings ▸ Appearance; null until chosen (the app's default applies) */
@@ -35,6 +45,7 @@ export const users = sqliteTable(
     ...timestamps,
   },
   (t) => [
+    uniqueIndex('users_eltam_id_uq').on(t.eltamId),
     uniqueIndex('users_username_uq').on(sql`lower(${t.username})`),
     uniqueIndex('users_email_uq').on(sql`lower(${t.email})`),
   ],
@@ -57,43 +68,6 @@ export const memberships = sqliteTable(
     createdAt: timestamps.createdAt,
   },
   (t) => [primaryKey({ columns: [t.userId, t.workspaceId] })],
-);
-
-export const sessions = sqliteTable(
-  'sessions',
-  {
-    id: text('id').primaryKey(), // public id (for listing / revoking)
-    tokenHash: text('token_hash').notNull(), // sha256 of the cookie token
-    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-    workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
-    deviceName: text('device_name').notNull(),
-    createdAt: timestamps.createdAt,
-    lastSeenAt: text('last_seen_at').notNull(),
-    expiresAt: text('expires_at').notNull(),
-  },
-  (t) => [uniqueIndex('sessions_token_uq').on(t.tokenHash), index('sessions_user_idx').on(t.userId)],
-);
-
-/** Failed-attempt counter per username tried, existing or not (see docs/BACKEND.md › Lockout). */
-export const loginGuard = sqliteTable('login_guard', {
-  username: text('username').primaryKey(), // lower-cased
-  failures: integer('failures').notNull().default(0),
-  retryAt: text('retry_at'),
-  lockedAt: text('locked_at'),
-  updatedAt: timestamps.updatedAt,
-});
-
-export const loginEvents = sqliteTable(
-  'login_events',
-  {
-    id: text('id').primaryKey(),
-    usernameTried: text('username_tried').notNull(),
-    userId: text('user_id'),
-    ip: text('ip'),
-    outcome: text('outcome', { enum: ['success', 'fail', 'wait', 'locked', 'lock'] }).notNull(),
-    at: text('at').notNull(),
-  },
-  (t) => [index('login_events_user_idx').on(t.usernameTried, t.at)],
 );
 
 /* ------------------------------------------------------------------ content */

@@ -1,10 +1,16 @@
 # listd
-#   docker compose up --build        -> http://localhost:5478
 # In Portainer: Stacks > Add stack > Repository, compose path docker-compose.yml.
-# Only the web container publishes a port; it serves the app and proxies /api to the api container.
+# Set ELTAM_URL and ELTAM_APP_KEY in the stack's environment variables (from Eltam: Apps >
+# Add app). See docs/DEPLOY.md.
+#
+# Nobody gets in without signing in with Eltam: listd-api checks every request (only
+# /api/health is open). listd-web serves the app's files and forwards /api and /eltam to it.
+#
+# No port is published. listd is reached through the cloudflared tunnel on the shared
+# "proxy" network (route the hostname to http://listd-web:5478); listd-api is on it too,
+# because that's where Eltam is. The service names are listd's own, since every app on
+# "proxy" shares one set of names.
 # Both run as unprivileged users with a read-only filesystem; the api writes only to its volume.
-# See docs/DEPLOY.md for Portainer and the Cloudflare tunnel; for a cloudflared container on
-# the shared "proxy" network, add docker-compose.shared-tunnel.yml (Portainer: Additional paths).
 
 x-hardening: &hardening
   read_only: true
@@ -18,37 +24,34 @@ x-hardening: &hardening
     options: { max-size: "10m", max-file: "3" }
 
 services:
-  web:
+  listd-web:
     build:
       context: .
       dockerfile: web/Dockerfile
     # built from this repository, never pulled from a registry
     pull_policy: build
     <<: *hardening
-    ports:
-      # LISTD_PORT=127.0.0.1:5478 keeps it off the LAN (with tunnel option 1 in docs/DEPLOY.md)
-      - "${LISTD_PORT:-5478}:5478"
+    networks: [default, tunnel]
     depends_on:
-      api:
+      listd-api:
         condition: service_healthy
 
-  api:
+  listd-api:
     build:
       context: .
       dockerfile: api/Dockerfile
     pull_policy: build
     # restart: unless-stopped is also how `listd restore` restarts it
     <<: *hardening
+    networks: [default, tunnel]
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      # Required. Signs PINs and sessions; keep it safe and never change it (PINs stop working).
-      # Generate with: openssl rand -hex 32
-      LISTD_SECRET: ${LISTD_SECRET:-}
-      # Optional: create the first account unattended instead of using the setup code in the log.
-      LISTD_ADMIN_USERNAME: ${LISTD_ADMIN_USERNAME:-}
-      LISTD_ADMIN_EMAIL: ${LISTD_ADMIN_EMAIL:-}
-      LISTD_ADMIN_PIN: ${LISTD_ADMIN_PIN:-}
-      LISTD_SESSION_DAYS: ${LISTD_SESSION_DAYS:-90}
+      # Required: from Eltam, Apps > Add app. The API doesn't start without them.
+      ELTAM_URL: ${ELTAM_URL:?from Eltam, under Apps}
+      ELTAM_APP_KEY: ${ELTAM_APP_KEY:?from Eltam, under Apps}
+      # Only for an account from before Eltam whose person has a different Eltam username:
+      # eltam-username:listd-username, comma-separated. Same usernames match by themselves.
+      ELTAM_LINK: ${ELTAM_LINK:-}
       # Fallback when a browser doesn't report its timezone
       LISTD_DEFAULT_TZ: ${LISTD_DEFAULT_TZ:-Pacific/Auckland}
       # Nightly backups into the data volume (/data/backups): how many to keep (0 = off), and when
@@ -56,6 +59,12 @@ services:
       LISTD_BACKUP_TIME: ${LISTD_BACKUP_TIME:-03:30}
     volumes:
       - listd-data:/data
+
+networks:
+  # the shared network of the cloudflared tunnel and Eltam
+  tunnel:
+    external: true
+    name: ${TUNNEL_NETWORK:-proxy}
 
 volumes:
   listd-data:

@@ -20,7 +20,7 @@ import {
   type ImportResult,
 } from '@listd/shared/api';
 import { addDaysIso, todayIn } from '@listd/shared/time';
-import { findUserById } from '../auth/accounts';
+import { findUserById } from '../auth/people';
 import { scopeOf } from '../auth/routes';
 import type { Clock } from '../clock';
 import type { DB } from '../db/client';

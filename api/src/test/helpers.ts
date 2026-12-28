@@ -1,12 +1,11 @@
-import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { FastifyInstance } from 'fastify';
 import { uuidv7 } from '@listd/shared/ids';
-import { createAccount } from '../auth/accounts';
+import type { Eltam, Person } from '../auth/eltam';
 import { loadConfig } from '../config';
-import { openDb } from '../db/client';
-import { buildApp } from '../server';
-
-export const SECRET = 'test-secret-0123456789abcdef0123456789abcdef';
-export const FAST_SCRYPT = { N: 1024, r: 8, p: 1 };
+import { openDb, type DB } from '../db/client';
+import { memberships, users, workspaces } from '../db/schema';
+import { buildApp, PUBLIC_PATHS } from '../server';
 
 export class FakeClock {
   constructor(public t = new Date('2026-12-15T09:00:00.000Z')) {}
@@ -18,25 +17,42 @@ export class FakeClock {
 export const MIN = 60_000;
 export const DAY = 86_400_000;
 
+/**
+ * Stands in for Eltam in the API's own tests: the session cookie *is* the person, as JSON.
+ * The real check (auth/eltam.ts) is tested from the outside by the eltam-login checker.
+ */
+export const fakeEltam: Pick<Eltam, 'handle'> = {
+  async handle(req: IncomingMessage, res: ServerResponse) {
+    const path = (req.url ?? '/').split('?')[0]!;
+    if (PUBLIC_PATHS.has(path)) return 'public';
+    const raw = /(?:^|;\s*)__Host-session=([^;]*)/.exec(req.headers.cookie ?? '')?.[1];
+    try {
+      const person = raw ? (JSON.parse(decodeURIComponent(raw)) as Person) : null;
+      if (person?.id) return person;
+    } catch {
+      /* a made-up cookie */
+    }
+    res.writeHead(401, { 'content-type': 'application/problem+json' }).end(JSON.stringify({ type: 'about:blank', title: 'Unauthorized', status: 401, detail: 'Sign in first.' }));
+    return null;
+  },
+};
+
+/** The cookie for someone Eltam has signed in. */
+export const cookieFor = (person: Person) => `__Host-session=${encodeURIComponent(JSON.stringify(person))}`;
+
 export async function makeApp(env: Record<string, string> = {}, clock = new FakeClock()) {
-  const config = loadConfig({ LISTD_SECRET: SECRET, LISTD_DATA_DIR: process.env.TMPDIR ?? '/tmp', ...env } as NodeJS.ProcessEnv);
+  const config = loadConfig({ LISTD_DATA_DIR: process.env.TMPDIR ?? '/tmp', ...env } as NodeJS.ProcessEnv);
   const db = openDb(':memory:');
-  const app = await buildApp(config, { logger: false, db, clock: clock.now, scrypt: FAST_SCRYPT });
+  const app = await buildApp(config, { logger: false, db, clock: clock.now, eltam: fakeEltam });
   return { app, db, clock };
 }
-
-/** Pulls the session cookie out of a response, as "name=value" for the next request. */
-export const cookieOf = (res: LightMyRequestResponse) => {
-  const c = res.cookies.find((x) => x.name === 'listd_session');
-  return c?.value ? `listd_session=${c.value}` : undefined;
-};
 
 export function api(app: FastifyInstance) {
   const req = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, body?: unknown, cookie?: string, headers: Record<string, string> = {}) =>
     app.inject({
       method,
       url,
-      headers: { 'x-listd': '1', ...(cookie ? { cookie } : {}), ...headers },
+      headers: { ...(cookie ? { cookie } : {}), ...headers },
       ...(body !== undefined ? { payload: body as object } : {}),
     });
   return {
@@ -47,19 +63,22 @@ export function api(app: FastifyInstance) {
   };
 }
 
-export const ALICE = { username: 'alice', email: 'alice@example.com', pin: '482915', timezone: 'Pacific/Auckland' };
-export const BOB = { username: 'bob', email: 'bob@example.com', pin: '730164', timezone: 'Europe/London' };
+/** People as Eltam knows them, and the timezone their browser reports. */
+export const ALICE = { id: 'eltam-alice-0001', username: 'alice', name: 'Alice', timezone: 'Pacific/Auckland' };
+export const BOB = { id: 'eltam-bob-00002', username: 'bob', name: 'Bob', timezone: 'Europe/London' };
 
-/** Runs first-run setup for Alice and returns her session cookie. */
-export async function setupAlice(app: FastifyInstance) {
-  app.listd.setup.issue();
-  const res = await api(app).post('/api/setup', { ...ALICE, code: app.listd.setup.current });
-  if (res.statusCode !== 201) throw new Error(`setup failed: ${res.body}`);
-  return cookieOf(res)!;
+const personOf = (p: typeof ALICE): Person => ({ id: p.id, username: p.username, name: p.name });
+
+/** Signs someone in for the first time (which makes their account) and sets their timezone, as the app does. */
+export async function signIn(app: FastifyInstance, who: typeof ALICE) {
+  const cookie = cookieFor(personOf(who));
+  const res = await api(app).patch('/api/me', { timezone: who.timezone }, cookie);
+  if (res.statusCode !== 200) throw new Error(`sign-in failed: ${res.body}`);
+  return cookie;
 }
 
-export const login = (app: FastifyInstance, username: string, pin: string, headers?: Record<string, string>) =>
-  api(app).post('/api/auth/login', { username, pin }, undefined, headers);
+/** Alice signed in; returns her session cookie. */
+export const setupAlice = (app: FastifyInstance) => signIn(app, ALICE);
 
 /** An API client signed in with `cookie`. Response bodies parsed as JSON for convenience. */
 export function as(app: FastifyInstance, cookie: string) {
@@ -72,13 +91,25 @@ export function as(app: FastifyInstance, cookie: string) {
   };
 }
 
-/** Alice (via setup, Pacific/Auckland) and Bob (Europe/London), each signed in. */
+/** Alice (Pacific/Auckland) and Bob (Europe/London), each signed in. */
 export async function twoUsers(clock = new FakeClock()) {
   const ctx = await makeApp({}, clock);
-  const aliceCookie = await setupAlice(ctx.app);
-  await createAccount(ctx.db, BOB, { secret: SECRET, defaultTimezone: 'UTC', scrypt: FAST_SCRYPT });
-  const bobCookie = cookieOf(await login(ctx.app, 'bob', BOB.pin))!;
+  const aliceCookie = await signIn(ctx.app, ALICE);
+  const bobCookie = await signIn(ctx.app, BOB);
   return { ...ctx, alice: as(ctx.app, aliceCookie), bob: as(ctx.app, bobCookie), aliceCookie, bobCookie };
+}
+
+/**
+ * An account from before Eltam, as the PIN login left it: no eltam_id, an old PIN hash
+ * (emptied by the migration) and a real email. Returns its listd user id.
+ */
+export function oldAccount(db: DB, username: string, displayName = username) {
+  const userId = uuidv7();
+  const workspaceId = uuidv7();
+  db.insert(users).values({ id: userId, username, email: `${username}@example.com`, displayName, pinHash: '', timezone: 'Pacific/Auckland' }).run();
+  db.insert(workspaces).values({ id: workspaceId, name: displayName, kind: 'personal' }).run();
+  db.insert(memberships).values({ userId, workspaceId, role: 'owner' }).run();
+  return userId;
 }
 
 /** A UUIDv7 for client-supplied ids. */

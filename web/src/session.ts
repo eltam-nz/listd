@@ -1,17 +1,17 @@
 /**
- * Start-up and sign-in. Decides which screen to show (setup, sign in, a server problem,
- * or the app), loads the data, and keeps it in step with other devices: /api/sync runs
+ * Start-up and sign-in. Decides what to show (Eltam's sign-in page, a server problem, or
+ * the app), loads the data, and keeps it in step with other devices: /api/sync runs
  * when the tab comes back or regains focus, when the browser comes back online, and
  * every minute while the tab is visible.
  */
 import { create } from 'zustand';
 import type { BootstrapDto, SyncDto } from '@listd/shared/api';
-import { api, ApiError, browserTimezone, getHealth, isTransient, type Health, type Me, type Problem } from './api';
+import { api, ApiError, browserTimezone, getHealth, isTransient, type Health, type Me } from './api';
 import { configureOutbox, outbox, useOutbox } from './outbox';
 import { setReload, setSyncNow, useData } from './store';
 import { useUI } from './ui';
 
-export type Status = 'loading' | 'unreachable' | 'needs-config' | 'setup' | 'signin' | 'ready';
+export type Status = 'loading' | 'unreachable' | 'signin' | 'ready';
 
 interface SessionState {
   status: Status;
@@ -43,73 +43,105 @@ async function enter(me: Me) {
   if (tz && tz !== me.user.timezone) me = await api.patch<Me>('/api/me', { timezone: tz }).catch(() => me);
   await loadData();
   set({ status: 'ready', me, reauth: false });
+  // back to the view that was open when the sign-in page took over (routes live in the #hash)
+  const back = sessionStorage.getItem(RETURN_TO);
+  if (back) {
+    sessionStorage.removeItem(RETURN_TO);
+    if (!location.hash || location.hash === '#/') location.hash = back;
+  }
 }
 
-/** Works out where we are: no server, server not configured, first run, signed out, or in. */
+const SIGN_IN = '/eltam/sign-in';
+const RETURN_TO = 'listd-return-to';
+
+/** Eltam's sign-in page, which comes back here afterwards. Nothing is waiting to be sent at this point. */
+function goToSignIn() {
+  set({ status: 'signin' });
+  if (location.hash.length > 2) sessionStorage.setItem(RETURN_TO, location.hash);
+  location.assign(`${SIGN_IN}?next=${encodeURIComponent(location.pathname + location.search)}`);
+}
+
+/** Works out where we are: no server, signed out (off to Eltam's sign-in page), or in. */
 export async function boot() {
   set({ status: 'loading' });
   const health = await getHealth();
   set({ health });
   if (!health) return set({ status: 'unreachable' });
-  if (health.status === 'needs-config') return set({ status: 'needs-config' });
   try {
     await enter(await api.get<Me>('/api/me'));
   } catch (e) {
-    if (e instanceof ApiError && e.status === 401) return set({ status: health.setupNeeded ? 'setup' : 'signin' });
+    if (e instanceof ApiError && e.status === 401) return goToSignIn();
     if (isTransient(e)) return set({ status: 'unreachable' });
     throw e;
   }
 }
 
-/** Sign-in result for the form: ok, or the server's problem (attemptsLeft, retryAt, locked). */
-export async function signIn(username: string, pin: string): Promise<Problem | null> {
+/** What signing in again over the app came to. */
+export type SignInResult =
+  | { ok: true; others: number; carryOn: () => Promise<void> }
+  | { ok: false; message: string };
+
+/**
+ * Signs in again while the app is open (the session ended under it), through Eltam's
+ * sign-in address, so the changes waiting to be sent aren't lost. If someone else signs
+ * in, what the last person had on screen and waiting is thrown away first.
+ */
+export async function signIn(username: string, pin: string): Promise<SignInResult> {
+  let res: Response;
   try {
-    const me = await api.post<Me>('/api/auth/login', { username, pin });
+    res = await fetch(SIGN_IN, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ username, pin }),
+    });
+  } catch {
+    return { ok: false, message: 'Can’t reach the server. Check the connection and try again.' };
+  }
+  const answer = (await res.json().catch(() => null)) as { result?: string; message?: string; detail?: string; wrong_from_elsewhere?: number } | null;
+  if (res.status !== 200 || answer?.result !== 'ok') {
+    // Eltam's own words, unchanged
+    return { ok: false, message: answer?.message ?? answer?.detail ?? 'Sign-in isn’t available right now. Try again shortly.' };
+  }
+  const carryOn = async () => {
+    let me: Me;
+    try {
+      me = await api.get<Me>('/api/me');
+    } catch {
+      return void (await boot());
+    }
     const prev = useSession.getState().me;
-    if (useSession.getState().reauth && prev?.user.id === me.user.id) {
+    if (prev?.user.id === me.user.id) {
       // same person, same data: send what was waiting and carry on
       set({ status: 'ready', me, reauth: false });
       outbox.resume();
       void sync();
-      return null;
+      return;
     }
-    outbox.clear();
+    forget();
     await enter(me);
-    return null;
-  } catch (e) {
-    if (e instanceof ApiError) return e.problem;
-    return { title: 'Offline', status: 0, detail: 'Can’t reach the server. Check the connection and try again.' };
-  }
+  };
+  const others = answer.wrong_from_elsewhere ?? 0;
+  if (!others) await carryOn();
+  return { ok: true, others, carryOn };
 }
 
-export interface SetupInput {
-  code: string;
-  username: string;
-  email: string;
-  displayName?: string;
-  pin: string;
-}
-
-export async function createFirstAccount(input: SetupInput): Promise<Problem | null> {
-  try {
-    const me = await api.post<Me>('/api/setup', { ...input, timezone: browserTimezone() });
-    await enter(me);
-    return null;
-  } catch (e) {
-    if (e instanceof ApiError) return e.problem;
-    return { title: 'Offline', status: 0, detail: 'Can’t reach the server. Check the connection and try again.' };
-  }
+/** Drops everything the last person had in this tab. */
+function forget() {
+  outbox.clear();
+  cursor = null;
+  useData.setState({ loaded: false, groups: [], tasks: [], lists: [], events: [] });
 }
 
 export async function signOut() {
   // send what's waiting first (but don't hang on a dead connection)
   await Promise.race([outbox.idle(), new Promise((r) => setTimeout(r, 3000))]);
-  await api.post('/api/auth/logout').catch(() => {});
-  outbox.clear();
-  cursor = null;
-  useData.setState({ loaded: false, groups: [], tasks: [], lists: [], events: [] });
+  await fetch('/eltam/sign-out', { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } }).catch(() => {});
+  forget();
+  sessionStorage.removeItem(RETURN_TO);
+  localStorage.removeItem('listd-last-user'); // left by the sign-in form from before Eltam
   set({ status: 'signin', me: null, reauth: false });
-  location.hash = '#/';
+  location.assign(SIGN_IN);
 }
 
 let refreshing: Promise<void> | null = null;

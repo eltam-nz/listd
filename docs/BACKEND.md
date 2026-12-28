@@ -1,11 +1,11 @@
 # listd — backend plan (phase 2)
 
-Status: **B6 done; phase 2 built.** Its last check, daily use on your Portainer stack through the tunnel, happens on your side. Devices stay in step through `/api/sync`; full-text search on FTS5; JSON export and import; nightly backups with a console restore; security headers, unprivileged read-only containers and a per-network sign-in limit. Deployment steps are in [DEPLOY.md](DEPLOY.md).
+Status: **B6 done; phase 2 built.** Its last check, daily use on your Portainer stack through the tunnel, happens on your side. Devices stay in step through `/api/sync`; full-text search on FTS5; JSON export and import; nightly backups with a console restore; security headers and unprivileged read-only containers. **Sign-in is now Eltam's** (your own account hub, username and 6-digit PIN): see Auth. Deployment steps are in [DEPLOY.md](DEPLOY.md).
 
 ## Goals and constraints
 
 1. **Keep the low friction.** Quick-add must still feel instant, so the UI writes optimistically and never waits on a request before updating.
-2. **Self-hosted in Docker, deployable from Portainer.** One `docker compose up`, one published port, all data in one volume.
+2. **Self-hosted in Docker, deployable from Portainer.** One `docker compose up`, reached through the shared cloudflared tunnel, all data in one volume.
 3. **Single user now, accounts later without a rewrite.** Every row is scoped from day one, and auth is a separate module.
 4. **One shorthand grammar.** The parser the UI uses to preview is the same code the server uses to create.
 5. **Easy backup and restore.** Copy a file, or export JSON.
@@ -23,7 +23,7 @@ multiple accounts in the UI, sharing, and calendar sync.
 | Database | **SQLite** (`better-sqlite3`, WAL mode) | One file on a volume, no database container, backup is a file copy, plenty for a household |
 | ORM and migrations | **Drizzle** and drizzle-kit | Typed SQL with no heavy runtime; migrations are plain SQL files committed to the repo |
 | Search | SQLite **FTS5** | Built in; covers titles, list items and notes |
-| PIN hashing | scrypt (Node's built-in `crypto`, N=2^15, r=8, p=1) over an HMAC with a server secret | A leaked database alone can't be used to brute-force PINs offline; no native add-on to build |
+| Sign-in | **Eltam** (`api/src/auth/eltam.ts`, copied from the eltam-login skill) | Accounts, PINs and locks live in one hub for all the self-hosted apps; listd keeps none |
 | Logging | pino (Fastify's default) | JSON logs that show up properly in Portainer |
 | Tests | vitest with `fastify.inject` against in-memory SQLite | Fast, with no server or container needed |
 
@@ -47,10 +47,10 @@ listd/
 │  └─ src/
 │     ├─ server.ts       builds the Fastify app (also used by tests)
 │     ├─ main.ts         reads config, runs migrations, listens
-│     ├─ cli.ts          the `listd` admin command (status, unlock, reset-pin, sessions, create-user)
+│     ├─ cli.ts          the `listd` admin command (status, backup, backups, restore)
 │     ├─ config.ts       env parsing (zod)
 │     ├─ db/             schema.ts, client.ts, fts.ts
-│     ├─ auth/           sessions, PIN rules, lockout, first-run setup, guard
+│     ├─ auth/           eltam.ts (the check, copied as is), people.ts (linking Eltam users to accounts), /api/me
 │     ├─ scope.ts        request context: { userId, workspaceId }
 │     ├─ routes/         bootstrap, capture, groups, tasks, lists, events, sync, search, export
 │     └─ services/       business logic: capture, group paths, sort keys, tombstones
@@ -80,17 +80,14 @@ Shared columns on every content table:
 undo and sync tombstones), `seq` (sync cursor, see below).
 
 ```sql
-users        (id, username UNIQUE COLLATE NOCASE, email UNIQUE COLLATE NOCASE, display_name,
-              pin_hash, timezone /*detected at setup*/, background NULL /*Settings ▸ Background*/,
+users        (id, eltam_id UNIQUE NULL /*Eltam's user id; null = from before Eltam, unclaimed*/,
+              username UNIQUE COLLATE NOCASE /*copied from Eltam*/, email /*unused, placeholder*/,
+              display_name /*from Eltam*/, pin_hash /*emptied; dropped later*/,
+              timezone /*from the browser*/, background NULL /*Settings ▸ Background*/,
               created_at, updated_at)
 workspaces   (id, name, created_at, updated_at, seq_counter INTEGER DEFAULT 0)
 memberships  (user_id, workspace_id, role CHECK (role IN ('owner','editor','viewer')),
               PRIMARY KEY (user_id, workspace_id))
-sessions     (id_hash PRIMARY KEY, user_id, device_name /*from user agent*/, created_at,
-              expires_at, last_seen_at)
-login_guard  (username PRIMARY KEY COLLATE NOCASE /*any name tried, existing or not*/,
-              failures INTEGER DEFAULT 0, retry_at NULL, locked_at NULL)
-login_events (id, username_tried, user_id NULL, ip, outcome, at)  -- audit, kept 90 days
 
 groups       (id, workspace_id, kind 'group'|'project', parent_id NULL REFERENCES groups,
               name, icon NULL, color, sort_key, created_at, updated_at, deleted_at NULL, seq)
@@ -136,92 +133,76 @@ Route handlers never touch the database directly. They call services that take a
 that no endpoint can read or change the other's rows. This is what makes "add
 accounts later" safe.
 
-## Auth: username and 6-digit PIN
+## Auth: Eltam
 
-Login is a **username and a 6-digit PIN**. Each account stores an email address too,
-which isn't used for sign-in yet; it's there for passkeys and accounts later. No
-email is sent, so **no SMTP is needed**.
+Sign-in is **Eltam's**: your own account hub, which every self-hosted app asks "is this
+username and PIN right?". listd has no passwords, PINs, sessions or lockouts of its own.
 
-### Lockout
+- **The check** (`api/src/auth/eltam.ts`, copied unchanged from the eltam-login skill)
+  runs first for every request to the API, before routes, body parsing and "not found",
+  so a route added later is covered too. Only `/api/health` is public. It answers
+  listd's sign-in page and its files (`/eltam/sign-in`, `/eltam/login.css`, …) and
+  `POST /eltam/sign-out` itself, and asks Eltam (`ELTAM_URL`, with `ELTAM_APP_KEY`) about
+  every session at most once a minute. Without both settings the API doesn't start.
+- **The session** is Eltam's, in a `__Host-session` cookie (`Secure`, `HttpOnly`,
+  `SameSite=Lax`). Removing someone in Eltam locks them out within a minute. While Eltam
+  doesn't answer, someone checked in the last 15 minutes carries on, and nobody new
+  gets in.
+- **Changes** (anything but GET/HEAD) are accepted only when the browser's `Origin` is
+  listd's own address. This replaces the old `X-Listd` header.
+- **Everything private** is sent with `Cache-Control: private, no-store`, so Cloudflare
+  never keeps a copy.
+- **Messages** from Eltam (a wrong PIN, a lock, no access) are shown word for word. They
+  read the same for real and made-up usernames.
 
-| Attempt | Behaviour |
-|---------|-----------|
-| Wrong PIN, attempts 1–5 | Rejected straight away; the next try is allowed immediately |
-| After the 5th wrong PIN | The 6th try is only accepted **5 minutes** later. Tries during the wait are rejected without checking the PIN and don't count |
-| Wrong PIN on the 6th try | Sign-in is **locked**. Only an admin command run inside the container unlocks it (see below) |
-| Correct PIN at any point before the lock | Signs in and resets the count to 0 |
+### Linking Eltam users to accounts
 
-- **Existing sessions keep working while locked.** The lock only blocks new sign-ins,
-  so someone who knows your username can't sign you out of your devices by locking
-  the account. If you suspect someone else got in, revoke sessions with the same
-  admin command.
-- **The count is kept per username tried, whether or not it exists** (`login_guard`).
-  A made-up username locks in exactly the same way, so the form can't be used to find
-  out which usernames are real. Wrong PIN, unknown user and locked account all give
-  the same message apart from the wait time and the lock notice.
-- **Why this is safe:** an attacker gets 6 guesses per account and then needs you to
-  unlock it. Six random guesses against a random 6-digit PIN succeed 6 times in a
-  million. The remaining risk is a guessable PIN, so setting a PIN rejects common
-  choices: repeated digits (`111111`), runs (`123456`, `654321`, `012345`), repeated
-  pairs and triples (`121212`, `123123`), and a list of the most-used PINs.
-- **Storage:** the PIN is hashed as `scrypt(HMAC-SHA256(LISTD_SECRET, pin))` with a
-  per-user salt. Without `LISTD_SECRET` (an environment variable, never in the
-  database), a stolen database or backup can't be brute-forced offline;
-  `openssl rand -hex 32` generates one. Without it the API still starts, so the stack
-  comes up and the problem is visible: `/api/health` reports `needs-config`, the app
-  shows a page explaining the fix, the log says what to do, and every other endpoint
-  answers 503.
-- **Sessions:** httpOnly, `SameSite=Lax` cookie holding a random 256-bit token whose
-  hash is stored. It lasts 90 days and is extended on use. The cookie is `Secure` when
-  the request arrives over HTTPS (Cloudflare sets `X-Forwarded-Proto: https`), and not
-  for plain-HTTP LAN access, so both work without any setting.
-- **CSRF:** mutating requests must be JSON and carry an `X-Listd: 1` header. CORS stays off.
+listd keeps its own user ids, which everything points at, and links each to Eltam's
+permanent user id in `users.eltam_id` (`api/src/auth/people.ts`). On each request:
+
+1. A user with this `eltam_id`: theirs. Their username and name follow Eltam's.
+2. Otherwise, in one transaction: an unclaimed account (no `eltam_id`, from before Eltam)
+   that `ELTAM_LINK` gives this Eltam username; else an unclaimed account with the same
+   username (case and spaces ignored), unless `ELTAM_LINK` gives that one to someone else.
+   It is linked once, and logged with listd's user id.
+3. Otherwise a new, empty account with its own personal workspace.
+
+So accounts from before Eltam go to the person with the same username, never to
+whoever signs in first, and after that only the id counts: a renamed person keeps their
+data, and someone who later takes a username that was given up starts empty. A username
+still held by another account is stored as `name~<eltam id>` (it only shows in
+`listd status`). `ELTAM_LINK` (`eltam-username:listd-username,…`) is checked at start:
+a name that doesn't exist, or one used twice, stops the API. At every start the log
+lists the accounts still waiting for their person.
+
+The move to Eltam (migration `0005_eltam`) added `eltam_id`, emptied `pin_hash` and
+dropped `sessions`, `login_guard` and `login_events`. `pin_hash` and `email` stay until a
+later change removes them; new accounts get `''` and `<eltam id>@eltam.invalid`.
 
 ### Admin commands
 
 The API image includes a `listd` command. In Portainer, open **Containers ▸
 listd-api ▸ Console ▸ Connect** (`/bin/sh`) and run it there. From the host,
 `docker exec -it <api container> listd …` works too. Times are shown in
-`LISTD_DEFAULT_TZ`.
+`LISTD_DEFAULT_TZ`. Accounts, PINs, locks and signed-in devices are managed in Eltam.
 
 | Command | Does |
 |---------|------|
-| `listd status` | Number of users and which usernames are locked |
-| `listd status <username>` | Failures so far, retry time or lock time, recent attempts with IPs |
-| `listd unlock <username>` | Clears the lock and the failure count |
-| `listd reset-pin <username>` | Prompts for a new PIN twice (same rules as the app), clears any lock, signs out all sessions |
-| `listd sessions <username> [--revoke-all]` | Lists sessions, or signs them all out |
-| `listd create-user` | Prompts for username, email and PIN (first-run alternative; later, a way to add accounts) |
+| `listd status` | The accounts, and which are linked to Eltam or still waiting for their person |
 | `listd backup` | Backs up the database now, to `/data/backups/listd-<date>-<time>-manual.sqlite` |
 | `listd backups` | Lists the backups, newest first |
 | `listd restore <backup>` | Stages a restore and offers to restart the API, which applies it (see Backups) |
 | `listd restore --cancel` | Cancels a staged restore |
 
-A forgotten PIN is handled with `reset-pin`; there is no email reset.
+### In the app
 
-### First run
-
-The internet can reach listd as soon as the tunnel points at it, so setup can't be left
-open. On first start with no users, the API prints a **one-time setup code** to its log,
-visible in Portainer (look for `FIRST-RUN SETUP CODE`). A new code is printed after a
-restart, or after 10 wrong entries. The **Create your account** screen (username, email, PIN twice)
-asks for it, and the timezone is taken from the browser. Setup closes for good once a
-user exists. Alternatively, run `listd create-user` in the console, or set
-`LISTD_ADMIN_USERNAME`, `LISTD_ADMIN_EMAIL` and `LISTD_ADMIN_PIN` for an unattended setup.
-
-Endpoints: `GET`/`POST /api/setup`, `POST /api/auth/login`, `POST /api/auth/logout`,
-`GET`/`DELETE /api/me/sessions[/:id]`, `POST /api/me/pin` (change, needs the current PIN).
-
-### Later
-
-- **Passkeys** (Face ID, fingerprint, security keys) as a one-tap alternative to the
-  PIN on devices that support them. This needs the tunnel's HTTPS hostname, so it will
-  use a `LISTD_PUBLIC_URL` setting then. It's an extra table (`passkeys`) and
-  endpoints; nothing here changes.
-- **More accounts:** created with `listd create-user` or an admin "Invite" screen. Each
-  person gets a private workspace and can be added to shared ones (for example a
-  household). Roles are enforced in services. This adds tables and endpoints without
-  changing the existing schema.
+Signed out, the app goes to `/eltam/sign-in?next=…` and comes back to the same view
+(the `#` route is kept in `sessionStorage` meanwhile). When a session ends while the app
+is open, a sign-in box appears over it instead, because leaving the page would lose the
+changes waiting in the outbox. It posts to the same `/eltam/sign-in` as JSON. Signing in
+as the same person resumes the queue; anyone else gets a clean slate. **Sign out** posts
+`/eltam/sign-out` and goes to the sign-in page. A 503 (Eltam or listd down) is treated as
+offline, never as signed out.
 
 ## API
 
@@ -243,18 +224,14 @@ validates with exactly what the web client sends. Conventions:
   a `groupId` or `parentId` (400).
 - A `viewer` membership can read but gets 403 on every write (no API sets roles yet).
 
-### Session and setup
+### Session
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/api/health` | Liveness and database check (used by the Docker health check) |
-| GET | `/api/setup` | `{ needed: boolean }` |
-| POST | `/api/setup` | Create the first user and workspace (needs the setup code from the log) |
-| POST | `/api/auth/login` · `/api/auth/logout` | See Auth |
-| GET | `/api/me` | User, timezone, workspaces, current workspace |
-| PATCH | `/api/me` | Display name, email, timezone |
-| POST | `/api/me/pin` | Change PIN (needs the current PIN) |
-| GET/DELETE | `/api/me/sessions[/:id]` | List and sign out sessions |
+| GET | `/api/health` | `{ status: 'ok' | 'degraded' }`: the one public address (and the Docker health check) |
+| GET/POST | `/eltam/sign-in` · POST `/eltam/sign-out` | Eltam's sign-in page and sign-out, answered by the check (see Auth) |
+| GET | `/api/me` | User (username and name from Eltam), timezone, background, workspaces, current workspace |
+| PATCH | `/api/me` | Timezone, background |
 
 ### Data
 
@@ -333,7 +310,8 @@ returns `open: true` and the client navigates to it. If anything fails (no title
      with backoff (up to 30 s, and at once when the browser comes back online) and the
      header shows **Offline · N waiting** with a retry button.
   5. **Signed out** (401): the queue pauses and a sign-in overlay appears over the app;
-     signing back in as the same user resumes the queue, so nothing typed is lost.
+     signing back in (with Eltam) as the same person resumes the queue, so nothing typed
+     is lost.
   6. **Rejected** (any other error): the operation and later ones for the same row are
      dropped, an error toast shows the server's message, and the store reloads from
      the server. A 404 on a delete counts as done.
@@ -402,47 +380,42 @@ deleted by an import, so it is safe to try. An export from a newer listd is refu
 
 ## Deployment
 
-listd joins your **existing tunnel**, which runs in its own cloudflared stack. The listd
-stack doesn't include cloudflared.
+listd joins your **existing tunnel** and **Eltam**, both on the shared `proxy` Docker
+network. The listd stack includes neither, and publishes no port.
 
 ```yaml
 services:
-  web:                       # nginx: SPA + /api reverse proxy
+  listd-web:                 # nginx: the SPA, and /api + /eltam to listd-api
     build: { context: ., dockerfile: web/Dockerfile }
-    ports: ["${LISTD_PORT:-5478}:5478"]   # nginx runs unprivileged, so 5478 inside too
-    depends_on: { api: { condition: service_healthy } }
-  api:
+    networks: [default, tunnel]
+    depends_on: { listd-api: { condition: service_healthy } }
+  listd-api:
     build: { context: ., dockerfile: api/Dockerfile }
+    networks: [default, tunnel]
     environment:
-      LISTD_SECRET: ${LISTD_SECRET:-}      # required; see Configuration
-      LISTD_ADMIN_USERNAME: ${LISTD_ADMIN_USERNAME:-}
-      LISTD_ADMIN_EMAIL: ${LISTD_ADMIN_EMAIL:-}
-      LISTD_ADMIN_PIN: ${LISTD_ADMIN_PIN:-}
+      ELTAM_URL: ${ELTAM_URL:?from Eltam, under Apps}
+      ELTAM_APP_KEY: ${ELTAM_APP_KEY:?from Eltam, under Apps}
+      ELTAM_LINK: ${ELTAM_LINK:-}
     volumes: ["listd-data:/data"]
-    healthcheck: { test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/health"] }
+networks:
+  tunnel: { external: true, name: "${TUNNEL_NETWORK:-proxy}" }
 volumes:
   listd-data:
 ```
 
-**Connecting the tunnel.** In Cloudflare Zero Trust ▸ Networks ▸ Tunnels ▸ your
-tunnel ▸ Public hostnames, add for example `listd.yourdomain` with one of these services:
-
-1. **`http://listd-web:5478` over the shared Docker network.** `docker-compose.shared-tunnel.yml`
-   (added in Portainer as an "Additional path") puts the `web` service on the external
-   network `${TUNNEL_NETWORK:-proxy}`, where cloudflared runs, with the alias `listd-web`.
-   Traffic stays inside Docker, the API stays off that network, and
-   `LISTD_PORT=127.0.0.1:5478` keeps listd off the LAN.
-2. **`http://<docker-host-LAN-IP>:5478`.** This works with any cloudflared setup and
-   needs no change to either stack.
+The service names are listd's own because every app on `proxy` shares one set of names
+(two apps' `api` there could reach each other's). The tunnel's public hostname points at
+`http://listd-web:5478`. There's no LAN port: signing in needs listd's HTTPS address,
+because the session cookie is HTTPS-only.
 
 Step-by-step instructions, the Cloudflare settings and troubleshooting are in
 [DEPLOY.md](DEPLOY.md).
 
 Other details:
 
-- **HTTPS** is handled by Cloudflare. nginx forwards `X-Forwarded-Proto` and
-  `CF-Connecting-IP` to the API, which uses them for the cookie's `Secure` flag and for
-  the IP in `login_events`.
+- **HTTPS** is handled by Cloudflare. nginx passes the browser's own `Host` (with
+  `$http_host`, port included) to the API, which accepts changes only when `Origin`
+  matches it.
 - The API runs migrations at startup in one transaction and refuses to start if they
   fail. It runs as a non-root user; the image is about 270 MB on disk, most of it the Node base image.
 - **Backups:** see below.
@@ -452,22 +425,18 @@ Other details:
 - **Containers:** both run as unprivileged users (`nginx`, `node`) with a read-only root
   filesystem, a 64 MB `/tmp` tmpfs, all capabilities dropped and `no-new-privileges`.
   The API writes only to `/data`. `restart: unless-stopped`; logs rotate at 3 × 10 MB.
-- **Headers** (nginx, on every response): a strict Content-Security-Policy (only the
+- **Headers** (nginx, on every response except `/eltam/`, whose sign-in page sets its own): a strict Content-Security-Policy (only the
   app's own scripts, styles, fonts and connections; no framing, no `<base>`, no
   plugins), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
-  `Referrer-Policy: no-referrer`, a Permissions-Policy turning off camera, microphone,
+  `Referrer-Policy: same-origin` (with `no-referrer`, browsers send forms with
+  `Origin: null`, which the sign-in check refuses), a Permissions-Policy turning off camera, microphone,
   location, payment and USB, same-origin COOP and CORP, `X-Robots-Tag: noindex`, and
   HSTS for 180 days when the request came over HTTPS. `server_tokens off`.
 - **Caching:** hashed assets are `immutable` for a year; `index.html` is `no-cache`;
-  every API reply is `no-store` unless it sets its own `Cache-Control`.
+  every API reply is `private, no-store`.
 - **Request size:** 1 MB through nginx, 50 MB for `/api/import`.
-- **Sign-in throttle per network address,** in addition to the per-username lockout: 20
-  wrong PINs or setup codes from one address (from `CF-Connecting-IP`, else the peer)
-  within an hour answer 429 until the hour is up. It is held in memory (at most
-  10,000 addresses) and clears when the API restarts. It stops someone cycling
-  through usernames; the per-username lockout still protects each account. Through the
-  tunnel Cloudflare sets `CF-Connecting-IP` itself; on the LAN it can be forged, which
-  is acceptable for a home network.
+- **Sign-in limits** (wrong PINs, locks) are Eltam's; listd counts nothing. Cloudflare's
+  rate limit on `/eltam/sign-in` covers every Eltam app at once.
 - **Logs:** search terms are replaced by `…` in request logs; `/api/health` and
   `/api/sync` (polled) are logged only on warnings.
 
@@ -489,24 +458,24 @@ the database, the API saves the current data as `listd-<date>-<time>-before-rest
 copies the backup next to the live file and swaps it in with one rename, and logs
 `RESTORED …`. If the file is unusable it logs `RESTORE FAILED …`, leaves the data as it
 was and doesn't retry. Migrations then bring an older backup up to date. Open apps
-notice the new epoch on their next sync and reload; a device whose session didn't exist
-yet when the backup was taken signs in again, and changes it was holding are sent after.
+notice the new epoch on their next sync and reload. Sessions are Eltam's, so nobody is
+signed out by a restore. A backup from before Eltam has no links: each account is matched
+again, the same way, when its person next signs in (keep any `ELTAM_LINK` you used).
 A backup copied in by hand (stack stopped, file copied to `/data/listd.sqlite`) works the
 same way, because backups carry their own epoch.
 
-Backups hold hashed PINs, which are useless without `LISTD_SECRET`; keep that secret
-somewhere other than the backups. The JSON export is the portable option.
+Backups made since the move to Eltam hold no PINs. Older ones hold the old PIN hashes,
+which are useless without the old `LISTD_SECRET`. The JSON export is the portable option.
 
 ### Configuration
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `LISTD_SECRET` | **required** | Server secret used to hash PINs and keep sessions (`openssl rand -hex 32`, at least 32 characters). Changing it invalidates every PIN. Without it the API runs in `needs-config` mode |
-| `LISTD_PORT` | `5478` | Host port for the web container (LAN access and option 2 of the tunnel); `127.0.0.1:5478` keeps it off the LAN |
-| `TUNNEL_NETWORK` | `proxy` | Only with `docker-compose.shared-tunnel.yml`: the Docker network cloudflared is on |
+| `ELTAM_URL` | **required** | Eltam's sign-in API, from Eltam ▸ Apps (for example `http://eltam:8359`). The API doesn't start without it |
+| `ELTAM_APP_KEY` | **required** | listd's key from Eltam ▸ Apps (`elt_…`). Only in Portainer, never in a file |
+| `ELTAM_LINK` | unset | Accounts from before Eltam whose person has another Eltam username: `eltam-username:listd-username,…` |
+| `TUNNEL_NETWORK` | `proxy` | The Docker network cloudflared and Eltam are on |
 | `LISTD_DATA_DIR` | `/data` | SQLite file and backups |
-| `LISTD_ADMIN_USERNAME` / `LISTD_ADMIN_EMAIL` / `LISTD_ADMIN_PIN` | unset | Unattended first-run account |
-| `LISTD_SESSION_DAYS` | `90` | Session lifetime |
 | `LISTD_BACKUP_KEEP` | `14` | Nightly backups to keep (`0` turns them off) |
 | `LISTD_BACKUP_TIME` | `03:30` | When the nightly backup runs, in `LISTD_DEFAULT_TZ` (HH:mm) |
 | `LISTD_DEFAULT_TZ` | `Pacific/Auckland` | Fallback when the browser doesn't report a timezone |
@@ -520,14 +489,19 @@ somewhere other than the backups. The JSON export is the portable option.
   validation errors, idempotent repeats, soft delete and restore, capture parity
   (server result equals the client parse for the same input), sync cursor
   correctness, and **workspace isolation**.
-- **Auth:** with a fake clock, 5 immediate failures, the 6th refused before 5 minutes
-  and checked after, a lock on the 6th failure, a correct PIN resetting the count,
-  existing sessions surviving a lock, unknown usernames behaving like real ones,
-  common PINs refused, setup closed once a user exists and needing the setup code, and
-  hashes not verifying under a different `LISTD_SECRET`.
-- **Admin CLI:** `unlock`, `reset-pin` (signs out sessions) and `create-user` against a temporary database.
-- **End to end (phase 2 exit):** Playwright against `docker compose up`: first-run
-  setup, quick-add in each mode, tick and untick, a second browser context seeing the
+- **Auth:** a stand-in for Eltam (`fakeEltam` in `api/src/test/helpers.ts`) signs people
+  in. The tests cover strangers refused everywhere but `/api/health`, the old sign-in
+  addresses gone, a first sign-in making one empty account however many requests arrive
+  at once, renames in Eltam keeping the data, an account from before Eltam going to the
+  same username (and only once), `ELTAM_LINK`, swapped usernames, and isolation between
+  people.
+- **The check itself** is tested from outside with the eltam-login skill's `check.py`,
+  through nginx, against a stand-in hub: strangers, the login page, cookies, caching,
+  redirects, requests from other origins, sign-out, removed access and Eltam being down,
+  and secrets in the log.
+- **Admin CLI:** `status`, and the old commands gone, against a temporary database.
+- **End to end (phase 2 exit):** Playwright against `docker compose up`: sign-in,
+  quick-add in each mode, tick and untick, a second browser context seeing the
   change after a sync.
 - The Docker builds run the tests, as the web image does today.
 
@@ -541,18 +515,21 @@ somewhere other than the backups. The JSON export is the portable option.
 | B4 ✅ | Front end on the API: login and setup screens, optimistic store, error toasts, import of prototype data | The prototype's workflows all work against the server, on desktop and mobile |
 | B5 ✅ | `/api/sync` with focus, online and interval polling; search on FTS5; export and import; nightly backups | Two devices converge; a backup restores cleanly |
 | B6 ✅ | Hardening: security headers, non-root images, Settings ▸ Sessions, README notes for Portainer, the admin console commands and both tunnel options | Running on your Portainer stack through your existing tunnel, in daily use |
+| Eltam ✅ | Sign-in moved to Eltam: the check in front of the API, accounts linked by Eltam id (existing ones by username), the old login, setup, lockout and sessions removed, no LAN port | The eltam-login checker passes through nginx; existing data goes to the same username |
 
 ## Decisions
 
 | Question | Decision |
 |----------|----------|
-| Exposure | Internet through your existing cloudflared stack; LAN port kept |
-| Sign-in | Username and 6-digit PIN. 5 tries, a 6th after 5 minutes, then locked until unlocked from the container console. Email stored but not used yet; no SMTP |
-| PIN recovery | `listd reset-pin` in the container console |
-| Passkeys | Later |
+| Exposure | Internet through your existing cloudflared stack, on the shared `proxy` network; no LAN port (sign-in needs HTTPS) |
+| Sign-in | Eltam: username and 6-digit PIN, with its limits and locks. listd stores no PINs. (Before: listd's own PIN login with a 5 + 1 lockout.) |
+| PIN recovery | In Eltam |
+| What's protected | The API (everything with data). The app's files, an empty shell, load for anyone |
+| Existing accounts | Go to the Eltam user with the same username; `ELTAM_LINK` for any that differ |
 | Future accounts | Both private and shared workspaces |
 | Timezone | Detected from the browser at setup, editable; fallback Pacific/Auckland |
 
 ## Open questions
 
-None blocking. Pick the tunnel connection option when deploying ([DEPLOY.md](DEPLOY.md)).
+None blocking. Once everyone's data is confirmed under Eltam, a later change drops the
+emptied `pin_hash` and unused `email` columns.

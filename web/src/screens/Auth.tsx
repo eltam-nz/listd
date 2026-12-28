@@ -1,15 +1,13 @@
 import { useEffect, useState } from 'react';
-import { ListChecks, Lock, RefreshCw, ServerCrash, Settings2 } from 'lucide-react';
-import { PIN_PROBLEM_TEXT, pinProblem } from '@listd/shared/pin';
-import type { Problem } from '../api';
+import { ListChecks, RefreshCw, ServerCrash } from 'lucide-react';
 import { PinInput } from '../components/PinInput';
 import { outbox } from '../outbox';
-import { boot, createFirstAccount, signIn, useSession } from '../session';
+import { boot, signIn, useSession, type SignInResult } from '../session';
 
-function Shell({ children, wide }: { children: React.ReactNode; wide?: boolean }) {
+function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="auth">
-      <div className={`auth__card ${wide ? 'wide' : ''}`}>
+      <div className="auth__card wide">
         <div className="auth__brand">
           <ListChecks size={28} aria-hidden />
           listd
@@ -20,47 +18,52 @@ function Shell({ children, wide }: { children: React.ReactNode; wide?: boolean }
   );
 }
 
-function useCountdown(until?: string) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!until) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [until]);
-  if (!until) return null;
-  const s = Math.max(0, Math.ceil((Date.parse(until) - now) / 1000));
-  return s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : null;
-}
+/* ------------------------------------------------------------------ sign in again, over the app */
 
-/* ------------------------------------------------------------------ sign in */
-
-export function SignInForm({ intro }: { intro?: React.ReactNode }) {
-  const [username, setUsername] = useState(() => localStorage.getItem('listd-last-user') ?? '');
+/**
+ * Signing in starts on Eltam's own page (/eltam/sign-in). This box is only for a session that
+ * ends while the app is open: leaving the page would lose the changes still waiting to be sent,
+ * so it signs in here, through the same address, and carries on.
+ *
+ * Eltam's message is shown exactly as it comes (it reads the same for real and made-up
+ * usernames), and the PIN is cleared after every try.
+ */
+function SignInAgain({ intro }: { intro: React.ReactNode }) {
+  const known = useSession((s) => s.me?.user.username) ?? '';
+  const [username, setUsername] = useState(known);
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<Problem | null>(null);
-  const wait = useCountdown(problem?.retryAt as string | undefined);
-  const locked = problem?.locked === true;
+  const [result, setResult] = useState<SignInResult | null>(null);
 
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (busy || !username.trim() || pin.length !== 6) return;
+    if (busy) return;
     setBusy(true);
-    const p = await signIn(username.trim(), pin);
+    const r = await signIn(username.trim(), pin);
     setBusy(false);
-    if (!p) {
-      localStorage.setItem('listd-last-user', username.trim());
-      return;
-    }
-    setProblem(p);
     setPin('');
+    setResult(r);
   };
 
   // a 6th digit signs in straight away
   useEffect(() => {
-    if (pin.length === 6 && username.trim() && !wait && !locked) void submit();
+    if (pin.length === 6 && username.trim()) void submit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pin]);
+
+  if (result?.ok && result.others) {
+    return (
+      <div className="form auth__form">
+        <p className="auth__problem locked" role="status">
+          {result.others === 1 ? '1 wrong PIN was' : `${result.others} wrong PINs were`} entered from somewhere else before you signed in. If that
+          wasn’t you, change your username or PIN in Eltam.
+        </p>
+        <button className="btn primary" onClick={() => void result.carryOn()}>
+          Continue
+        </button>
+      </div>
+    );
+  }
 
   return (
     <form className="form auth__form" onSubmit={submit}>
@@ -73,40 +76,17 @@ export function SignInForm({ intro }: { intro?: React.ReactNode }) {
         spellCheck={false}
         autoFocus={!username}
         value={username}
-        onChange={(e) => (setUsername(e.target.value), setProblem(null))}
+        onChange={(e) => setUsername(e.target.value)}
       />
       <label htmlFor="pin">PIN</label>
       <PinInput id="pin" value={pin} onChange={setPin} autoComplete="current-password" autoFocus={!!username} />
-      {problem && (
-        <div className={`auth__problem ${locked ? 'locked' : ''}`} role="alert">
-          {locked && <Lock size={15} />}
-          <span>
-            {problem.detail ?? problem.title}
-            {wait && (
-              <>
-                {' '}
-                <b>Try again in {wait}.</b>
-              </>
-            )}
-          </span>
+      {result && !result.ok && (
+        <div className="auth__problem" role="alert">
+          {result.message}
         </div>
       )}
-      <button className="btn primary" disabled={busy || !!wait || pin.length !== 6 || !username.trim()}>
-        {busy ? 'Signing in…' : 'Sign in'}
-      </button>
-      <p className="muted small auth__note">
-        Forgotten your PIN or locked out? On the server, run <code>listd reset-pin &lt;username&gt;</code> or{' '}
-        <code>listd unlock &lt;username&gt;</code> in the api container’s console.
-      </p>
+      <button className="btn primary">{busy ? 'Signing in…' : 'Sign in'}</button>
     </form>
-  );
-}
-
-export function SignInScreen() {
-  return (
-    <Shell>
-      <SignInForm />
-    </Shell>
   );
 }
 
@@ -118,7 +98,7 @@ export function ReauthOverlay() {
   return (
     <div className="overlay overlay--center auth-overlay">
       <div className="sheet auth__card">
-        <SignInForm
+        <SignInAgain
           intro={
             <p className="muted">
               You’ve been signed out on this device.
@@ -131,71 +111,9 @@ export function ReauthOverlay() {
   );
 }
 
-/* ------------------------------------------------------------------ first-run setup */
-
-export function SetupScreen() {
-  const [f, setF] = useState({ code: '', username: '', email: '', displayName: '', pin: '', pin2: '' });
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<Problem | null>(null);
-  const up = (k: keyof typeof f) => (v: string) => (setF({ ...f, [k]: v }), setProblem(null));
-  const pinIssue = f.pin.length === 6 ? pinProblem(f.pin) : null;
-  const mismatch = f.pin2.length === 6 && f.pin2 !== f.pin;
-  const ready = f.code.trim() && f.username.trim() && f.email.includes('@') && f.pin.length === 6 && !pinIssue && f.pin2 === f.pin;
-  const fieldError = (path: string) => problem?.errors?.find((e) => e.path === path)?.message;
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!ready || busy) return;
-    setBusy(true);
-    const p = await createFirstAccount({ code: f.code, username: f.username.trim(), email: f.email.trim(), displayName: f.displayName.trim() || undefined, pin: f.pin });
-    setBusy(false);
-    if (p) setProblem(p);
-    else localStorage.setItem('listd-last-user', f.username.trim());
-  };
-
-  return (
-    <Shell wide>
-      <form className="form auth__form" onSubmit={submit}>
-        <h1 className="auth__title">Create your account</h1>
-        <p className="muted">
-          This is a new listd server. The <b>setup code</b> is in the api container’s log (in Portainer: the stack’s api
-          container ▸ Logs), on a line that says <code>FIRST-RUN SETUP CODE</code>.
-        </p>
-        <label htmlFor="code">Setup code</label>
-        <input id="code" autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="XXXX-XXXX" value={f.code} onChange={(e) => up('code')(e.target.value)} />
-        <label htmlFor="su-username">Username</label>
-        <input id="su-username" autoComplete="username" autoCapitalize="off" spellCheck={false} value={f.username} onChange={(e) => up('username')(e.target.value)} />
-        {fieldError('username') && <div className="field-error">{fieldError('username')}</div>}
-        <label htmlFor="email">Email</label>
-        <input id="email" type="email" autoComplete="email" value={f.email} onChange={(e) => up('email')(e.target.value)} />
-        <label htmlFor="name">Display name (optional)</label>
-        <input id="name" autoComplete="name" placeholder={f.username} value={f.displayName} onChange={(e) => up('displayName')(e.target.value)} />
-        <label htmlFor="su-pin">6-digit PIN</label>
-        <PinInput id="su-pin" value={f.pin} onChange={up('pin')} autoComplete="new-password" />
-        {pinIssue && <div className="field-error">{PIN_PROBLEM_TEXT[pinIssue]}</div>}
-        <label htmlFor="su-pin2">PIN again</label>
-        <PinInput id="su-pin2" value={f.pin2} onChange={up('pin2')} autoComplete="new-password" />
-        {mismatch && <div className="field-error">The PINs don’t match.</div>}
-        <p className="muted small">
-          Signing in takes your username and this PIN. After 5 wrong tries there’s a 5-minute wait for one last try, then
-          sign-in locks until it’s unlocked from the server console.
-        </p>
-        {problem && (
-          <div className="auth__problem" role="alert">
-            {problem.detail ?? problem.title}
-          </div>
-        )}
-        <button className="btn primary" disabled={!ready || busy}>
-          {busy ? 'Creating…' : 'Create account'}
-        </button>
-      </form>
-    </Shell>
-  );
-}
-
 /* ------------------------------------------------------------------ server problems */
 
-export function ServerProblem({ kind }: { kind: 'unreachable' | 'needs-config' }) {
+export function ServerProblem() {
   const [busy, setBusy] = useState(false);
   const retry = async () => {
     setBusy(true);
@@ -203,25 +121,14 @@ export function ServerProblem({ kind }: { kind: 'unreachable' | 'needs-config' }
     setBusy(false);
   };
   return (
-    <Shell wide>
-      {kind === 'unreachable' ? (
-        <>
-          <h1 className="auth__title">
-            <ServerCrash size={20} /> Can’t reach the server
-          </h1>
-          <p className="muted">The listd API isn’t answering. If the stack was just started or updated, give it a few seconds. Otherwise check the api container in Portainer.</p>
-        </>
-      ) : (
-        <>
-          <h1 className="auth__title">
-            <Settings2 size={20} /> The server needs one more setting
-          </h1>
-          <p className="muted">
-            <code>LISTD_SECRET</code> isn’t set. It protects the stored PINs. Generate one with <code>openssl rand -hex 32</code>, add it to the
-            stack’s environment variables in Portainer, and redeploy. Keep a copy somewhere safe and never change it.
-          </p>
-        </>
-      )}
+    <Shell>
+      <h1 className="auth__title">
+        <ServerCrash size={20} /> Can’t reach the server
+      </h1>
+      <p className="muted">
+        listd or Eltam isn’t answering. If the stack was just started or updated, give it a few seconds. Otherwise check the listd and Eltam
+        containers in Portainer.
+      </p>
       <button className="btn primary" onClick={retry} disabled={busy}>
         <RefreshCw size={15} className={busy ? 'spin' : ''} /> Try again
       </button>

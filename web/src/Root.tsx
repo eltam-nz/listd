@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 import App from './App';
-import { Loading, ReauthOverlay, ServerProblem, SetupScreen, SignInScreen } from './screens/Auth';
+import { Loading, ReauthOverlay, ServerProblem } from './screens/Auth';
 import { boot, useSession } from './session';
 
-/** Picks the screen: a server problem, first-run setup, sign in, or the app. */
+/** Picks the screen: a server problem, the app, or nothing while Eltam's sign-in page loads. */
 export default function Root() {
   const status = useSession((s) => s.status);
   useEffect(() => {
@@ -25,15 +25,11 @@ export default function Root() {
 
 function Screen({ status }: { status: ReturnType<typeof useSession.getState>['status'] }) {
   switch (status) {
-    case 'loading':
-      return <Loading />;
     case 'unreachable':
-    case 'needs-config':
-      return <ServerProblem kind={status} />;
-    case 'setup':
-      return <SetupScreen />;
-    case 'signin':
-      return <SignInScreen />;
+      return <ServerProblem />;
+    case 'loading':
+    case 'signin': // on the way to Eltam's sign-in page
+      return <Loading />;
     default:
       return (
         <>

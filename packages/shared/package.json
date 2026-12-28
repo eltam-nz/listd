@@ -9,7 +9,6 @@
     "./parser": "./src/parser.ts",
     "./types": "./src/types.ts",
     "./ids": "./src/ids.ts",
-    "./pin": "./src/pin.ts",
     "./api": "./src/api.ts",
     "./time": "./src/time.ts",
     "./sortkey": "./src/sortkey.ts",

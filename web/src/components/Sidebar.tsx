@@ -212,15 +212,7 @@ export function NewGroupInput({ parentId, kind = 'group', done }: { parentId: st
 function serverText(health: Health | null | undefined) {
   if (health === undefined) return 'Checking server…';
   if (health === null) return 'Server not reachable';
-  const state =
-    health.status === 'needs-config'
-      ? 'LISTD_SECRET not set'
-      : health.status === 'degraded'
-        ? 'degraded'
-        : health.setupNeeded
-          ? 'waiting for first-run setup'
-          : 'connected';
-  return `Server ${health.version} · ${state}`;
+  return health.status === 'degraded' ? 'Server degraded' : 'Server connected';
 }
 
 function MainMenu({ close }: { close: () => void }) {

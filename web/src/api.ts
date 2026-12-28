@@ -1,15 +1,14 @@
 /** Thin client for the listd API (see docs/BACKEND.md › API). */
 import type { Background } from '@listd/shared/types';
 
+/** /api/health, the one address open to anyone: says only whether listd is up. */
 export interface Health {
-  status: 'ok' | 'degraded' | 'needs-config';
-  version: string;
-  setupNeeded?: boolean | null;
-  checks: Record<string, string>;
+  status: 'ok' | 'degraded';
 }
 
 export interface Me {
-  user: { id: string; username: string; email: string; displayName: string; timezone: string; background?: Background | null };
+  /** username and displayName come from Eltam; listd keeps the timezone and background. */
+  user: { id: string; username: string; displayName: string; timezone: string; background?: Background | null };
   workspace: { id: string; name: string; kind: 'personal' | 'shared'; role: 'owner' | 'editor' | 'viewer' };
 }
 
@@ -35,8 +34,11 @@ export class ApiError extends Error {
 /** The server couldn't be reached (offline, or the API container is restarting). */
 export class NetworkError extends Error {}
 
-/** Statuses that mean "try again later", not "this request is wrong". */
-export const isTransient = (e: unknown) => e instanceof NetworkError || (e instanceof ApiError && [502, 503, 504].includes(e.status) && e.problem.title !== 'Not Configured');
+/**
+ * Statuses that mean "try again later", not "this request is wrong": offline, the API
+ * restarting, or Eltam not answering (503). A 401 is never one of these: it means signed out.
+ */
+export const isTransient = (e: unknown) => e instanceof NetworkError || (e instanceof ApiError && [502, 503, 504].includes(e.status));
 
 export async function request<T = unknown>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response;
@@ -47,7 +49,6 @@ export async function request<T = unknown>(method: string, path: string, body?: 
       credentials: 'same-origin',
       headers: {
         Accept: 'application/json',
-        ...(method !== 'GET' ? { 'X-Listd': '1' } : {}),
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,

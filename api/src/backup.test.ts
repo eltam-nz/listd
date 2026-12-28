@@ -9,7 +9,7 @@ import { run } from './cli';
 import { loadConfig } from './config';
 import { dbFile, openDb, type DB } from './db/client';
 import { buildApp } from './server';
-import { ALICE, FAST_SCRYPT, FakeClock, SECRET, as, setupAlice } from './test/helpers';
+import { FakeClock, as, fakeEltam, setupAlice } from './test/helpers';
 
 let dir: string;
 beforeEach(() => {
@@ -22,9 +22,9 @@ afterEach(() => {
 
 /** An app on a real database file in `dir`, with Alice signed in. */
 async function fileApp(clock = new FakeClock()) {
-  const config = loadConfig({ LISTD_SECRET: SECRET, LISTD_DATA_DIR: dir } as NodeJS.ProcessEnv);
+  const config = loadConfig({ LISTD_DATA_DIR: dir } as NodeJS.ProcessEnv);
   const db = openDb(dbFile(dir));
-  const app = await buildApp(config, { logger: false, db, clock: clock.now, scrypt: FAST_SCRYPT });
+  const app = await buildApp(config, { logger: false, db, clock: clock.now, eltam: fakeEltam });
   const cookie = await setupAlice(app);
   return { app, db, config, clock, alice: as(app, cookie), close: async () => (await app.close(), db.$client.close()) };
 }
@@ -104,15 +104,13 @@ describe('restore', () => {
     expect(epochOf(dbFile(dir))).not.toBe(epochOf(backup));
     expect(epochOf(dbFile(dir))).not.toBe(liveEpoch);
 
-    // the server starts on the restored data, and the same PIN works
-    const config = loadConfig({ LISTD_SECRET: SECRET, LISTD_DATA_DIR: dir } as NodeJS.ProcessEnv);
+    // the server starts on the restored data, and Alice still gets her own
+    const config = loadConfig({ LISTD_DATA_DIR: dir } as NodeJS.ProcessEnv);
     const db = openDb(dbFile(dir));
     expect(titles(db)).toBe('before backup');
-    const app = await buildApp(config, { logger: false, db, scrypt: FAST_SCRYPT });
-    const login = await app.inject({ method: 'POST', url: '/api/auth/login', headers: { 'x-listd': '1' }, payload: { username: ALICE.username, pin: ALICE.pin } });
-    expect(login.statusCode).toBe(200);
+    const app = await buildApp(config, { logger: false, db, eltam: fakeEltam });
+    const cookie = await setupAlice(app);
     // a device still holding a cursor from before reloads instead of syncing
-    const cookie = login.cookies.map((c) => `${c.name}=${c.value}`).join('; ');
     const s = await app.inject({ method: 'GET', url: `/api/sync?since=${oldCursor}`, headers: { cookie } });
     expect((s.json() as SyncDto).reset).toBe(true);
     await app.close();

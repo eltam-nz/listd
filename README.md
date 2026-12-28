@@ -2,57 +2,61 @@
 
 To-do list, project manager and task manager, built for low-friction personal organisation.
 
-**Status:** the app keeps your data on the server, with sign-in, and your devices stay
-in step. The backend is built in milestones: **B1** (project structure, API container,
+**Status:** the app keeps your data on the server, and your devices stay in step.
+Sign-in is with **Eltam**, your own account hub: an Eltam username and 6-digit PIN. The backend is built in milestones: **B1** (project structure, API container,
 `/api` proxy), **B2** (accounts and sign-in), **B3** (the API for groups, tasks, lists,
 events and quick-add), **B4** (the app switched to the server, sign-in and setup screens,
 Settings, import of prototype data), **B5** (sync between devices, full-text search,
 export and import, nightly backups) and **B6** (hardening: security headers, unprivileged
-read-only containers, a per-network sign-in limit, deployment guide) are done.
+read-only containers, deployment guide) are done. Sign-in has since moved to Eltam.
 See [docs/PLAN.md](docs/PLAN.md), [docs/BACKEND.md](docs/BACKEND.md) and, for Portainer and
 the Cloudflare tunnel, [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Run it
 
+listd runs behind your cloudflared tunnel on the shared `proxy` Docker network, next to
+Eltam, and has no published port: signing in needs the app's HTTPS address (the sign-in
+cookie is HTTPS-only). In Eltam, open **Apps ▸ Add app** for listd, then set the two values
+it gives you and start the stack:
+
 ```bash
-export LISTD_SECRET=$(openssl rand -hex 32)   # keep this value; see below
+export ELTAM_URL=http://eltam:8359 ELTAM_APP_KEY=elt_…   # from Eltam: Apps ▸ Add app
 ```
 
 ```bash
 docker compose up --build
 ```
 
-Then open http://localhost:5478. To use a different port, set `LISTD_PORT=9000`
-(`LISTD_PORT=127.0.0.1:5478` keeps it off the LAN).
+Route the tunnel's hostname to `http://listd-web:5478`. [docs/DEPLOY.md](docs/DEPLOY.md)
+has the Portainer steps.
 
-The stack has two containers:
+The stack has two containers, both on its own network and on `proxy`:
 
 | Service | What it does |
 |---------|--------------|
-| `web` | nginx on port 5478: serves the app, adds the security headers and forwards `/api/*` to `api`. The only published port |
-| `api` | Node API on port 3000 inside the stack, with its data in the `listd-data` volume |
+| `listd-web` | nginx on port 5478: serves the app's files, adds the security headers and forwards `/api/*` and `/eltam/*` (sign-in) to `listd-api` |
+| `listd-api` | Node API on port 3000, with its data in the `listd-data` volume. Every request goes through the Eltam check first; only `/api/health` is open to anyone |
 
-To check the server, open ☰ in the app (it shows "Server 0.2.0 · connected"), or
-visit http://localhost:5478/api/health.
+The app's files (an empty shell with no data in it) load for anyone; everything with
+data in it needs sign-in. To check the server, visit `/api/health`, or open ☰ in the app.
 
-### LISTD_SECRET
+### Signing in
 
-Required. It protects the stored PINs: a copied database or backup is useless
-without it. Generate it once with `openssl rand -hex 32`, store it somewhere other
-than the backups, and **never change it** (every PIN stops working). Without it the
-stack still starts, but the app shows a page saying `LISTD_SECRET` isn’t set and the API refuses
-everything else.
+Sign-in is your **Eltam** username and 6-digit PIN, on listd's sign-in page
+(`/eltam/sign-in`). Opening listd signed out goes there, and comes back to the same view
+afterwards. Eltam does all of it: who may use listd (ticked in Eltam), wrong-PIN limits
+and locks, changing a PIN, and the list of signed-in devices. listd keeps no PINs and
+counts no attempts.
 
-### First run
-
-Open the app: with no accounts yet it shows **Create your account**. It asks for the
-setup code from the `api` log (in Portainer: the api container ▸ Logs, the line
-`FIRST-RUN SETUP CODE: XXXX-XXXX`), a username, an email and a 6-digit PIN. Your
-timezone is taken from the browser. Setup closes once the account exists.
-
-Alternatively, run `listd create-user` in the api container's console (see below), or
-set `LISTD_ADMIN_USERNAME`, `LISTD_ADMIN_EMAIL` and `LISTD_ADMIN_PIN` on the stack for an
-unattended setup (remove `LISTD_ADMIN_PIN` afterwards).
+- **Your existing data** goes to the Eltam user with the same username, the first time
+  they sign in (case and spaces don't matter). From then on it's linked by Eltam's user
+  id, so renaming yourself in Eltam keeps it. Someone whose Eltam username differs is
+  linked with `ELTAM_LINK` (`eltam-username:listd-username`, comma-separated). Until
+  everyone has signed in once, the api log lists the accounts still waiting.
+- **Someone new** gets their own empty account the first time they sign in.
+- **Removing someone** in Eltam locks them out of listd within a minute.
+- **If Eltam is down**, nobody new can sign in; anyone who used listd in the last 15
+  minutes carries on.
 
 ### Using it
 
@@ -60,8 +64,9 @@ unattended setup (remove `LISTD_ADMIN_PIN` afterwards).
   If the server can't be reached, the header shows **Offline · N waiting** and the
   changes are sent once it's back. Don't close the tab while changes are waiting (the
   browser warns you).
-- **Signed out** on another device or the session expired: a sign-in box appears over
-  the app, and anything waiting is saved after you sign in again.
+- **Signed out** while listd is open (the session ended, or you were signed out in
+  Eltam): a sign-in box appears over the app, and anything waiting is saved after you
+  sign in again. If someone else signs in there instead, what was waiting is dropped.
 - **Not saved: …** in red means the server refused a change; the screen goes back to
   what the server has.
 - **Other devices:** a change made on your phone shows on the computer as soon as you
@@ -80,38 +85,22 @@ unattended setup (remove `LISTD_ADMIN_PIN` afterwards).
 - **Search** (the magnifier at the top of the sidebar, or `Ctrl K`): titles, notes, list items and event locations, including
   completed tasks and past events. Words match from their start, in any order
   (`mil oat` finds "oat milk").
-- **☰ ▸ Settings:** name and email, the **Background** (six muted colours; it follows
-  your account to other devices), change PIN, signed-in devices (sign one out), the
-  timezone, and **Your data**: **Export** downloads everything as a JSON file;
+- **☰ ▸ Settings:** your name and username (from Eltam), the **Background** (six muted
+  colours; it follows your account to other devices), the timezone, and **Your data**: **Export** downloads everything as a JSON file;
   **Import a file…** adds what's in an export and isn't here yet (nothing is changed or
   deleted, so importing the same file twice is harmless).
 - **Prototype data:** if this browser was used with the earlier prototype, Home offers
   to **Import** it (also in ☰). Groups with the same name are reused.
 
-### Sign-in and lockout
-
-Sign-in is a username and a 6-digit PIN. After 5 wrong PINs there is a 5-minute wait
-for one last try; if that is wrong too, sign-in for that username locks until you
-unlock it from the console. Devices that are already signed in keep working.
-Obvious PINs (`111111`, `123456`, `121212`, common choices) are refused.
-
-Separately, 20 wrong PINs or setup codes from one network address within an hour
-(whatever the usernames) pause sign-in from that address for the rest of the hour.
-Restarting the api container clears this.
-
 ### Admin console
 
-In Portainer: **Containers ▸ the api container ▸ Console ▸ Connect** (`/bin/sh`). From
-the host: `docker compose exec api listd …`. Times are shown in `LISTD_DEFAULT_TZ`.
+In Portainer: **Containers ▸ listd-api ▸ Console ▸ Connect** (`/bin/sh`). From
+the host: `docker compose exec listd-api listd …`. Times are shown in `LISTD_DEFAULT_TZ`.
+Accounts, PINs, locks and signed-in devices are managed in Eltam, not here.
 
 | Command | Does |
 |---------|------|
-| `listd status` | Number of users and which usernames are locked |
-| `listd status <username>` | Failed attempts, wait or lock, recent attempts with IPs |
-| `listd unlock <username>` | Clears the lock and the failure count |
-| `listd reset-pin <username>` | New PIN (asked twice), unlocks, signs out all devices |
-| `listd sessions <username> [--revoke-all]` | Lists signed-in devices, or signs them all out |
-| `listd create-user` | Creates an account (asks for username, email, PIN) |
+| `listd status` | The accounts, and which are linked to Eltam or still waiting for their person |
 | `listd backup` | Backs up the database now |
 | `listd backups` | Lists the backups |
 | `listd restore <backup>` | Restores a backup (offers to restart the API to finish) |
@@ -134,7 +123,9 @@ listd backups
 listd restore listd-2026-12-14.sqlite
 ```
 
-Answer `y` to restart the API. It saves the current data as a
+Answer `y` to restart the API. A backup from before Eltam has no links to it: each
+account is matched again, the same way, when its person next signs in (keep any
+`ELTAM_LINK` you used). It saves the current data as a
 `…-before-restore.sqlite` backup first, so a restore can be undone the same way. Open
 apps reload by themselves. The `listd-data` volume holds both the database and its
 backups, so for protection against losing the disk, copy `/data/backups` elsewhere too,
@@ -143,15 +134,11 @@ or keep an Export file.
 ### Portainer and the tunnel
 
 Stacks ▸ Add stack ▸ Repository, reference `refs/heads/working`, compose path
-`docker-compose.yml`, with `LISTD_SECRET` under **Environment variables**. To update,
-use **Pull and redeploy**. The images are always built from the repository, so the
-**Re-pull image** switch makes no difference.
-
-For a cloudflared container on the shared `proxy` Docker network, add
-`docker-compose.shared-tunnel.yml` under **Additional paths** and route the public
-hostname to `http://listd-web:5478` (another network name goes in `TUNNEL_NETWORK`).
-[docs/DEPLOY.md](docs/DEPLOY.md) has the full steps, the other way of connecting the
-tunnel (through the host's port 5478), the Cloudflare settings to leave off, copying
+`docker-compose.yml`, with `ELTAM_URL` and `ELTAM_APP_KEY` under **Environment
+variables**. To update, use **Pull and redeploy**. The images are always built from the
+repository, so the **Re-pull image** switch makes no difference. Route the public hostname
+to `http://listd-web:5478` (a network other than `proxy` goes in `TUNNEL_NETWORK`).
+[docs/DEPLOY.md](docs/DEPLOY.md) has the full steps, the Cloudflare settings, copying
 backups off the server, and troubleshooting.
 
 ## Develop
@@ -161,11 +148,15 @@ npm install            # once, at the repo root (npm workspaces)
 ```
 
 ```bash
-npm run dev:api        # API on :3000 (tsx watch)
+python3 fake_hub.py    # a stand-in for Eltam (from the eltam-login skill); prints the two settings
 ```
 
 ```bash
-npm run dev:web        # UI on :5173, proxies /api to :3000
+ELTAM_URL=… ELTAM_APP_KEY=… npm run dev:api   # API on :3000 (tsx watch)
+```
+
+```bash
+npm run dev:web        # UI on http://localhost:5173 (not 127.0.0.1), proxies /api and /eltam to :3000
 ```
 
 ```bash
@@ -193,10 +184,10 @@ The full grammar is in [docs/SHORTHAND.md](docs/SHORTHAND.md). Press `?` in the 
 ## Layout
 
 ```
-docker-compose.yml     web + api services, listd-data volume
+docker-compose.yml     listd-web + listd-api services, listd-data volume
 package.json           npm workspaces root
 packages/shared/       @listd/shared: shorthand parser and types, used by web and api
 api/                   Fastify API (TypeScript, bundled with esbuild)
-web/                   React + Vite SPA, served by nginx (web/nginx.conf proxies /api)
+web/                   React + Vite SPA, served by nginx (web/nginx.conf proxies /api and /eltam)
 docs/                  plan, backend design, shorthand reference
 ```
