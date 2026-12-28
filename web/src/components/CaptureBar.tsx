@@ -220,7 +220,8 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
 
   return (
     <div className={`capture capture--${variant} mode-${mode} ${shake ? 'shake' : ''}`}>
-      <div className="capture__modes" role="tablist" aria-label="What are you adding?">
+      <div className="capture__modes">
+        <div className="segmented" role="tablist" aria-label="What are you adding?">
         {MODES.map(({ mode: m, label, icon: Icon }) => (
           <button
             key={m}
@@ -239,6 +240,7 @@ export function CaptureBar({ variant, contextGroupId = null, autoFocus, onSubmit
             <span>{label}</span>
           </button>
         ))}
+        </div>
         <button className="icon-btn capture__help" title="Shorthand guide" onClick={() => setCheatsheet(true)}>
           <HelpCircle size={18} />
         </button>

@@ -81,7 +81,8 @@ undo and sync tombstones), `seq` (sync cursor, see below).
 
 ```sql
 users        (id, username UNIQUE COLLATE NOCASE, email UNIQUE COLLATE NOCASE, display_name,
-              pin_hash, timezone /*detected at setup*/, created_at, updated_at)
+              pin_hash, timezone /*detected at setup*/, background NULL /*Settings ▸ Background*/,
+              created_at, updated_at)
 workspaces   (id, name, created_at, updated_at, seq_counter INTEGER DEFAULT 0)
 memberships  (user_id, workspace_id, role CHECK (role IN ('owner','editor','viewer')),
               PRIMARY KEY (user_id, workspace_id))

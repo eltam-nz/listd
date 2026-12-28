@@ -1,4 +1,9 @@
 export type ID = string;
+
+/** Backdrops the user can pick (Settings ▸ Appearance). */
+export const BACKGROUNDS = ['sand', 'clay', 'sage', 'ocean', 'plum', 'charcoal'] as const;
+export type Background = (typeof BACKGROUNDS)[number];
+export const DEFAULT_BACKGROUND: Background = 'ocean';
 export type Mode = 'task' | 'list' | 'event';
 
 /**

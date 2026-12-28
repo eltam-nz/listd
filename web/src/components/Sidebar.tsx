@@ -23,12 +23,12 @@ import { words } from '../lib/kinds';
 import type { Group, GroupKind } from '@listd/shared/types';
 
 const TILES: { route: Route; label: string; icon: typeof Inbox; tone: string; count: keyof ReturnType<typeof useCounts> }[] = [
-  { route: { name: 'inbox' }, label: 'Inbox', icon: Inbox, tone: 'blue', count: 'inbox' },
-  { route: { name: 'lists' }, label: 'Lists', icon: ListChecks, tone: 'red', count: 'lists' },
-  { route: { name: 'today' }, label: 'Today', icon: Star, tone: 'green', count: 'today' },
-  { route: { name: 'upcoming' }, label: 'Upcoming', icon: CalendarClock, tone: 'purple', count: 'upcoming' },
-  { route: { name: 'events' }, label: 'Events', icon: CalendarDays, tone: 'teal', count: 'events' },
-  { route: { name: 'completed' }, label: 'Completed', icon: CheckCircle2, tone: 'orange', count: 'completed' },
+  { route: { name: 'inbox' }, label: 'Inbox', icon: Inbox, tone: 'sky', count: 'inbox' },
+  { route: { name: 'lists' }, label: 'Lists', icon: ListChecks, tone: 'peach', count: 'lists' },
+  { route: { name: 'today' }, label: 'Today', icon: Star, tone: 'mint', count: 'today' },
+  { route: { name: 'upcoming' }, label: 'Upcoming', icon: CalendarClock, tone: 'lilac', count: 'upcoming' },
+  { route: { name: 'events' }, label: 'Events', icon: CalendarDays, tone: 'butter', count: 'events' },
+  { route: { name: 'completed' }, label: 'Completed', icon: CheckCircle2, tone: 'rose', count: 'completed' },
 ];
 
 export function Sidebar() {
@@ -44,7 +44,7 @@ export function Sidebar() {
     <nav className="sidebar">
       <div className="sidebar__top">
         <a className="brand" href="#/" onClick={() => useUI.getState().setDrawer(false)}>
-          <img src="/icon.svg" alt="" width={22} height={22} />
+          <ListChecks size={26} aria-hidden />
           listd
         </a>
         <span className="spacer" />
@@ -60,7 +60,7 @@ export function Sidebar() {
       </div>
 
       <div className="sidebar__scroll">
-        <a className={`home-link ${route.name === 'home' ? 'active' : ''}`} href="#/" onClick={() => useUI.getState().setDrawer(false)}>
+        <a className={`home-link ${route.name === 'home' ? 'active' : ''}`} aria-current={route.name === 'home' ? 'page' : undefined} href="#/" onClick={() => useUI.getState().setDrawer(false)}>
           <Home size={17} /> Home
         </a>
 
@@ -74,8 +74,11 @@ export function Sidebar() {
                 href={href(t.route)}
                 onClick={(e) => (e.preventDefault(), go(t.route))}
                 className={`tile tone-${t.tone} ${active ? 'active' : ''}`}
+                aria-current={active ? 'page' : undefined}
               >
-                <t.icon size={20} />
+                <span className="tile__icon">
+                  <t.icon size={18} />
+                </span>
                 <span className="tile__count">{n || ''}</span>
                 <span className="tile__label">{t.label}</span>
                 {t.count === 'today' && counts.overdue && <span className="tile__dot" title="Overdue tasks" />}
@@ -91,6 +94,7 @@ export function Sidebar() {
               <a
                 key={l.id}
                 className={`nav-item ${route.name === 'list' && route.id === l.id ? 'active' : ''}`}
+                aria-current={route.name === 'list' && route.id === l.id ? 'page' : undefined}
                 href={href({ name: 'list', id: l.id })}
                 onClick={(e) => (e.preventDefault(), go({ name: 'list', id: l.id }))}
               >
@@ -143,6 +147,7 @@ function GroupNode({ group, all, depth }: { group: Group; all: Group[]; depth: n
     <>
       <a
         className={`nav-item depth-${depth} ${active ? 'active' : ''}`}
+        aria-current={active ? 'page' : undefined}
         href={href({ name: 'group', id: group.id })}
         onClick={(e) => (e.preventDefault(), go({ name: 'group', id: group.id }))}
       >

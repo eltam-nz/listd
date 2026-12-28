@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { uuidv7 } from '@listd/shared/ids';
+import { BACKGROUNDS } from '@listd/shared/types';
 import type { Clock } from '../clock';
 import type { Config } from '../config';
 import type { DB } from '../db/client';
@@ -113,7 +114,7 @@ export async function authRoutes(app: FastifyInstance, deps: AuthDeps) {
       .where(eq(memberships.userId, userId))
       .all();
     return {
-      user: { id: u.id, username: u.username, email: u.email, displayName: u.displayName, timezone: u.timezone },
+      user: { id: u.id, username: u.username, email: u.email, displayName: u.displayName, timezone: u.timezone, background: u.background },
       workspace: all.find((w) => w.id === workspaceId) ?? null,
       workspaces: all,
     };
@@ -250,7 +251,7 @@ export async function authRoutes(app: FastifyInstance, deps: AuthDeps) {
   });
 
   const MePatch = z
-    .object({ displayName: z.string().trim().min(1).max(64), email: Email, timezone: Timezone })
+    .object({ displayName: z.string().trim().min(1).max(64), email: Email, timezone: Timezone, background: z.enum(BACKGROUNDS).nullable() })
     .partial()
     .strict();
 

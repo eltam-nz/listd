@@ -1,4 +1,5 @@
 /** Thin client for the listd API (see docs/BACKEND.md › API). */
+import type { Background } from '@listd/shared/types';
 
 export interface Health {
   status: 'ok' | 'degraded' | 'needs-config';
@@ -8,7 +9,7 @@ export interface Health {
 }
 
 export interface Me {
-  user: { id: string; username: string; email: string; displayName: string; timezone: string };
+  user: { id: string; username: string; email: string; displayName: string; timezone: string; background?: Background | null };
   workspace: { id: string; name: string; kind: 'personal' | 'shared'; role: 'owner' | 'editor' | 'viewer' };
 }
 

@@ -30,6 +30,8 @@ export const users = sqliteTable(
     displayName: text('display_name').notNull(),
     pinHash: text('pin_hash').notNull(),
     timezone: text('timezone').notNull(),
+    /** Settings ▸ Appearance; null until chosen (the app's default applies) */
+    background: text('background'),
     ...timestamps,
   },
   (t) => [

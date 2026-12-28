@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Lock, RefreshCw, ServerCrash, Settings2 } from 'lucide-react';
+import { ListChecks, Lock, RefreshCw, ServerCrash, Settings2 } from 'lucide-react';
 import { PIN_PROBLEM_TEXT, pinProblem } from '@listd/shared/pin';
 import type { Problem } from '../api';
 import { PinInput } from '../components/PinInput';
@@ -11,7 +11,7 @@ function Shell({ children, wide }: { children: React.ReactNode; wide?: boolean }
     <div className="auth">
       <div className={`auth__card ${wide ? 'wide' : ''}`}>
         <div className="auth__brand">
-          <img src="/icon.svg" alt="" width={28} height={28} />
+          <ListChecks size={28} aria-hidden />
           listd
         </div>
         {children}

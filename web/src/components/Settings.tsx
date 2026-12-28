@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatDistanceToNowStrict } from 'date-fns';
-import { Download, LogOut, Monitor, Upload, X } from 'lucide-react';
+import { Check, Download, LogOut, Monitor, Upload, X } from 'lucide-react';
+import { BACKGROUNDS, type Background } from '@listd/shared/types';
+import { applyBackground, BACKGROUND_LABEL, currentBackground } from '../lib/theme';
 import type { ImportResult } from '@listd/shared/api';
 import { describeImport } from '../lib/describe';
 import { PIN_PROBLEM_TEXT, pinProblem } from '@listd/shared/pin';
@@ -31,6 +33,7 @@ export function SettingsSheet() {
         </button>
         <h2>Settings</h2>
         <Account me={me} />
+        <Appearance />
         <ChangePin />
         <Devices />
         <YourData />
@@ -66,6 +69,31 @@ function Account({ me }: { me: Me }) {
       <label>Timezone</label>
       <div className="muted">{me.user.timezone} · taken from this browser</div>
       {msg && <div className="muted small">{msg}</div>}
+    </section>
+  );
+}
+
+/** The backdrop: shown at once, kept on this device and on the account. */
+function Appearance() {
+  const [bg, setBg] = useState(currentBackground);
+  const pick = (next: Background) => {
+    setBg(next);
+    applyBackground(next);
+    api.patch<Me>('/api/me', { background: next }).then(updateMe, () => {
+      /* offline: this device keeps it, and the account catches up on the next change */
+    });
+  };
+  return (
+    <section>
+      <h3>Background</h3>
+      <div className="swatches" role="group" aria-label="Background">
+        {BACKGROUNDS.map((b) => (
+          <button key={b} className="swatch glass-backdrop" data-background={b} aria-pressed={b === bg} onClick={() => pick(b)}>
+            {b === bg && <Check size={18} aria-hidden />}
+            <span>{BACKGROUND_LABEL[b]}</span>
+          </button>
+        ))}
+      </div>
     </section>
   );
 }

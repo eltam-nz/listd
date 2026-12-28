@@ -262,6 +262,17 @@ describe('profile', () => {
     expect((await a.patch('/api/me', { timezone: 'Nowhere/Else' }, cookie)).statusCode).toBe(400);
     expect((await a.patch('/api/me', { pinHash: 'x' }, cookie)).statusCode).toBe(400);
   });
+
+  it('remembers the chosen background, which starts unset', async () => {
+    const { app } = await makeApp();
+    const cookie = await setupAlice(app);
+    const a = api(app);
+    expect((await a.get('/api/me', cookie)).json().user.background).toBeNull();
+    expect((await a.patch('/api/me', { background: 'sage' }, cookie)).json().user.background).toBe('sage');
+    expect((await a.get('/api/me', cookie)).json().user.background).toBe('sage');
+    expect((await a.patch('/api/me', { background: 'neon' }, cookie)).statusCode).toBe(400);
+    expect((await a.patch('/api/me', { background: null }, cookie)).json().user.background).toBeNull();
+  });
 });
 
 describe('isolation between accounts', () => {

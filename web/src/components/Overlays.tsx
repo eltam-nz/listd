@@ -95,9 +95,9 @@ function TaskDetail({ id, close }: { id: ID; close: () => void }) {
       <GroupSelect value={task.groupId} onChange={(groupId) => up({ groupId })} />
 
       <label>Priority</label>
-      <div className="seg">
+      <div className="segmented seg" role="group" aria-label="Priority">
         {([0, 1, 2, 3] as const).map((p) => (
-          <button key={p} className={`p${p} ${task.priority === p ? 'active' : ''}`} onClick={() => up({ priority: p })}>
+          <button key={p} className={`p${p} ${task.priority === p ? 'active' : ''}`} aria-pressed={task.priority === p} onClick={() => up({ priority: p })}>
             {p ? `P${p}` : 'None'}
           </button>
         ))}

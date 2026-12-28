@@ -11,12 +11,13 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@fontsource-variable/nunito": "^6.0.1",
+    "@listd/shared": "*",
+    "date-fns": "^4.4.0",
     "lucide-react": "^1.92.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "zustand": "^5.1.0",
-    "@listd/shared": "*",
-    "date-fns": "^4.4.0"
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",

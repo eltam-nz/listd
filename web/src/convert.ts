@@ -4,6 +4,7 @@
  */
 import type { EventDto, GroupDto, ListDto, ListItemDto, TaskDto } from '@listd/shared/api';
 import type { CalEvent, Group, List, ListItem, Task } from '@listd/shared/types';
+import { displayColor } from '@listd/shared/colors';
 
 const opt = <T>(v: T | null): T | undefined => (v === null ? undefined : v);
 
@@ -12,7 +13,7 @@ export const fromGroup = (g: GroupDto): Group => ({
   kind: g.kind ?? 'group',
   name: g.name,
   icon: opt(g.icon),
-  color: g.color,
+  color: displayColor(g.color),
   parentId: g.parentId,
   sortKey: g.sortKey,
 });

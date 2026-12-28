@@ -12,6 +12,18 @@ export default function Root() {
       useSession.setState({ status: 'unreachable' });
     });
   }, []);
+  return (
+    <>
+      {/* the backdrop behind everything; on a desktop, the "room" the app window floats in */}
+      <div className="backdrop glass-backdrop" />
+      {/* an installed iPhone app blurs its top edge unless a solid bar sits there */}
+      <div className="top-strip" />
+      <Screen status={status} />
+    </>
+  );
+}
+
+function Screen({ status }: { status: ReturnType<typeof useSession.getState>['status'] }) {
   switch (status) {
     case 'loading':
       return <Loading />;

@@ -15,7 +15,7 @@ export function GroupTag({ id, compact, inLink }: { id: ID | null; compact?: boo
   const label = (
     <>
       <span className="dot" />
-      {compact ? leaf.name : path.map((g) => g.name).join(' › ')}
+      <span className="group-tag__name">{compact ? leaf.name : path.map((g) => g.name).join(' › ')}</span>
     </>
   );
   if (inLink) {
