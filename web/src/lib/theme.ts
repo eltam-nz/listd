@@ -32,10 +32,15 @@ export function currentBackground(): Background {
   return isBackground(v) ? v : DEFAULT_BACKGROUND;
 }
 
-/** Shows a backdrop and remembers it on this device. */
+/**
+ * Shows a backdrop and remembers it on this device. The icons follow it too: iOS takes the
+ * home-screen icon from the page when "Add to Home Screen" is tapped and never updates it.
+ */
 export function applyBackground(bg: Background) {
   document.documentElement.dataset.background = bg;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', BACKGROUND_MID[bg]);
+  document.querySelector('link[rel="apple-touch-icon"]')?.setAttribute('href', `/icons/apple-touch-icon-${bg}.png`);
+  document.querySelector('link[rel="icon"]')?.setAttribute('href', `/icons/icon-${bg}.svg`);
   try {
     localStorage.setItem(KEY, bg);
   } catch {

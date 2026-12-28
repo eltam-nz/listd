@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <clipPath id="r"><rect width="64" height="64" rx="16"/></clipPath>
+  <g clip-path="url(#r)">
+  <defs>
+    <radialGradient id="l" cx="28.8" cy="0" r="38.4" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 0) scale(1 0.75)"><stop offset="0" stop-color="#7e5b70"/><stop offset="1" stop-color="#7e5b70" stop-opacity="0"/></radialGradient>
+    <radialGradient id="w" cx="41.6" cy="64" r="35.2" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#7a4e6f"/><stop offset="1" stop-color="#7a4e6f" stop-opacity="0"/></radialGradient>
+    <radialGradient id="d" cx="0" cy="38.4" r="38.4" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5b4251"/><stop offset="1" stop-color="#5b4251" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="64" height="64" fill="#745467"/>
+  <rect width="64" height="64" fill="url(#d)"/>
+  <rect width="64" height="64" fill="url(#w)"/>
+  <rect width="64" height="64" fill="url(#l)"/></g>
+  <g transform="translate(2 3.25) scale(2.5)" fill="none" stroke="#c1ebcc" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></g>
+</svg>

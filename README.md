@@ -73,8 +73,10 @@ unattended setup (remove `LISTD_ADMIN_PIN` afterwards).
 - **Lists:** Enter in an item opens a new item right below it, so you can keep typing
   down the list; leave it empty to go back to adding at the end.
 - **On a phone:** in Safari, Share ▸ **Add to Home Screen** installs it as an app with its
-  own icon, without zooming or sideways scrolling. If you added it before the current
-  icon, remove it from the home screen and add it again: iOS keeps the old icon.
+  own icon, without zooming or sideways scrolling. The icon is drawn in the background
+  chosen at that moment; iOS never updates it afterwards, so after changing the background
+  (or to replace an older icon), remove it from the home screen and add it again. Your data
+  stays on the server.
 - **Search** (the magnifier at the top of the sidebar, or `Ctrl K`): titles, notes, list items and event locations, including
   completed tasks and past events. Words match from their start, in any order
   (`mil oat` finds "oat milk").
